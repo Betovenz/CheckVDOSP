@@ -1967,7 +1967,13 @@
     let srcW = 1080;
     let srcH = 1920;
 
-    if (clipObj) {
+    const xf = studioState.exportFrame;
+    if (clipObj && xf && xf.clipId === clipObj.id && xf.img) {
+      // frame-by-frame render: the exact decoded frame for this moment
+      drawableSource = xf.img;
+      srcW = xf.w;
+      srcH = xf.h;
+    } else if (clipObj) {
       const vid = clipObj.videoEl;
       if (vid && vid.readyState >= 2 && !vid.seeking && vid.videoWidth > 0) {
         drawableSource = vid;
@@ -2741,15 +2747,48 @@
       syncActiveClipVideoElement(0, true);
       await new Promise((r) => setTimeout(r, 250));
 
+      // If the active clip falls behind the timeline (busy CPU, hidden/covered window, slow seek)
+      // the recording PAUSES and waits instead of recording the same frame over and over
+      // (= stutter in the output). Uses the clip's own playback position: frame callbacks
+      // (requestVideoFrameCallback) follow screen painting and almost stop when the window is
+      // covered, which made the render wait forever.
+      const untrackVids = () => {};
+
       recorder.start(1000);
-      // Clock = audio clock when available, so picture and voice can't drift apart.
+      // Clock = audio clock when available, so picture and voice can't drift apart. Both the
+      // clock and the recorder stop while we wait for the video, so the output has no frozen frames.
       const audioStartAt = audioCtx ? audioCtx.currentTime + 0.05 : 0;
       if (audioSource) audioSource.start(audioStartAt);
       const startTs = performance.now() + (audioCtx ? 50 : 0);
+      let pausedMs = 0;
+      let pauseStartedAt = 0;
       const clockNow = () =>
         audioCtx
           ? audioCtx.currentTime - audioStartAt
-          : (performance.now() - startTs) / 1000;
+          : ((pauseStartedAt || performance.now()) - startTs - pausedMs) / 1000;
+      let stalled = false;
+      let stallSince = 0;
+      let graceUntil = 0;
+      const setStalled = (on) => {
+        if (on === stalled) return;
+        stalled = on;
+        if (on) {
+          stallSince = performance.now();
+          pauseStartedAt = stallSince;
+          try { if (recorder.state === "recording") recorder.pause(); } catch (_) {}
+          if (audioCtx) audioCtx.suspend().catch(() => {});
+        } else {
+          pausedMs += performance.now() - pauseStartedAt;
+          pauseStartedAt = 0;
+          if (audioCtx) audioCtx.resume().catch(() => {});
+          try { if (recorder.state === "paused") recorder.resume(); } catch (_) {}
+        }
+      };
+      // Media time the active clip should show at timeline time t (same math as the sync code)
+      const wantedMediaTime = (seg, vid, t) => {
+        const dur = Math.max(1, Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 10);
+        return ((seg.trimStart || 0) + Math.max(0, t - seg.start)) % dur;
+      };
 
       // Web Worker Unthrottled Ticker:
       // Browsers throttle setTimeout to 1000ms in background tabs/minimized windows,
@@ -2805,14 +2844,38 @@
             return;
           }
 
-          if (elapsed >= 0 && elapsed - lastFrameT >= frameInterval * 0.9) {
+          if (elapsed >= 0 && (stalled || elapsed - lastFrameT >= frameInterval * 0.9)) {
             syncActiveClipVideoElement(elapsed, true);
             const seg = getActiveCutSegment(elapsed);
             const activeVid = seg ? studioState.clips.find((c) => c.id === seg.clipId)?.videoEl : null;
-            const notReady = activeVid && (activeVid.seeking || activeVid.readyState < 2);
-            if (notReady && lastFrameT >= 0 && elapsed - lastFrameT < 0.3) {
+            let behind = false;
+            if (activeVid) {
+              if (activeVid.seeking || activeVid.readyState < 2) behind = true;
+              else {
+                const lag = wantedMediaTime(seg, activeVid, elapsed) - activeVid.currentTime;
+                behind = lag > 0.1 && lag < 5; // video late (big gaps = loop/jump, the sync code seeks)
+              }
+            }
+            // Wait for the video (recording paused). A visible tab that is stuck for 3s carries on
+            // for a while, so a slow or broken clip can't hang the whole batch.
+            const nowStall = performance.now();
+            if (stalled && !document.hidden && nowStall - stallSince > 3000) graceUntil = nowStall + 1500;
+            if (behind && nowStall < graceUntil && !activeVid.seeking) behind = false;
+            // Covered / minimized window: Chrome then refreshes video pictures only ~4 times a
+            // second (power saving), so recording would come out choppy. Wait until visible again.
+            if (document.hidden) behind = true;
+            if (behind) {
+              setStalled(true);
+              const nowMs = performance.now();
+              if (nowMs - lastUiTs > 250 && typeof onProgress === "function") {
+                lastUiTs = nowMs;
+                try {
+                  onProgress(Math.min(95, Math.round((Math.max(0, elapsed) / targetDur) * 90)), Math.max(0, elapsed), targetDur, true);
+                } catch (_) {}
+              }
               return;
             }
+            if (stalled) setStalled(false);
             lastFrameT = elapsed;
             ctx.save();
             ctx.scale(scaleX, scaleY);
@@ -2831,7 +2894,7 @@
             const shown = Math.max(0, elapsed);
             if (typeof onProgress === "function") {
               try {
-                onProgress(Math.min(95, Math.round((shown / targetDur) * 90)), shown, targetDur);
+                onProgress(Math.min(95, Math.round((shown / targetDur) * 90)), shown, targetDur, stalled);
               } catch (_) {}
             }
           }
@@ -2851,6 +2914,8 @@
 
       if (workerTicker) workerTicker.stop();
       workerTicker = null;
+      untrackVids();
+      if (stalled) setStalled(false);
 
       studioState.clips.forEach((c) => {
         if (c.videoEl && !c.videoEl.paused) c.videoEl.pause();
@@ -2865,6 +2930,304 @@
       studioState.clips.forEach((c) => {
         if (c.videoEl) c.videoEl.playbackRate = 1;
       });
+    }
+  }
+
+  // ------------------------------------------------------------------ frame-by-frame render
+  // Real-time recording depends on Chrome showing every video frame on time; a covered /
+  // minimized window or a busy PC made the output stutter. This path is exact instead:
+  // ffmpeg on the server decodes the frames of each cut, we draw every output frame here and
+  // send it back, ffmpeg encodes it and adds the voice. Works minimized, usually faster.
+  function frameSourceQuery(clip) {
+    try {
+      const u = new URL(clip?.url || "", location.origin);
+      if (u.origin !== location.origin) return null;
+      if (u.pathname === "/api/studio/censored-file") {
+        const key = u.searchParams.get("key");
+        return key ? `kind=censored&key=${encodeURIComponent(key)}` : null;
+      }
+      if (u.pathname === "/api/studio/clip-file") {
+        const pl = u.searchParams.get("platform");
+        const id = u.searchParams.get("id");
+        return pl && id ? `kind=clip&platform=${encodeURIComponent(pl)}&id=${encodeURIComponent(id)}` : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function canFrameRender() {
+    const segs = studioState.cutSegments || [];
+    if (!segs.length) return false;
+    return segs.every((seg) => frameSourceQuery(studioState.clips.find((c) => c.id === seg.clipId)));
+  }
+
+  // Reads concatenated JPEGs (SOI ... EOI) from a streaming response.
+  function openJpegStream(url) {
+    const ctrl = new AbortController();
+    let reader = null;
+    let buf = new Uint8Array(0);
+    let scanFrom = 2;
+    let ended = false;
+    const opened = fetch(url, { signal: ctrl.signal }).then((r) => {
+      if (!r.ok) throw new Error(`ดึงเฟรมไม่สำเร็จ (HTTP ${r.status})`);
+      reader = r.body.getReader();
+    });
+    opened.catch(() => {});
+    return {
+      async next() {
+        await opened;
+        for (;;) {
+          for (let i = Math.max(2, scanFrom); i < buf.length - 1; i++) {
+            if (buf[i] === 0xff && buf[i + 1] === 0xd9) {
+              const jpg = buf.slice(0, i + 2);
+              buf = buf.slice(i + 2);
+              scanFrom = 2;
+              return jpg;
+            }
+          }
+          scanFrom = Math.max(2, buf.length - 1);
+          if (ended) return null;
+          const { value, done } = await reader.read();
+          if (done) {
+            ended = true;
+            continue;
+          }
+          const nb = new Uint8Array(buf.length + value.length);
+          nb.set(buf, 0);
+          nb.set(value, buf.length);
+          buf = nb;
+        }
+      },
+      close() {
+        try {
+          ctrl.abort();
+        } catch (_) {}
+      },
+    };
+  }
+
+  // Returns { mp4Blob, savedPath, saveError } or throws. Callers use the old recorder when
+  // canFrameRender() is false (e.g. page-2 PC uploads that only live in the browser).
+  async function renderTimelineToMp4(resMode, onProgress, { saveName = "", returnBody = true } = {}) {
+    const fps = 30;
+    let width = 720;
+    let height = 1280;
+    if (resMode === "1080p") {
+      width = 1080;
+      height = 1920;
+    } else if (resMode === "480p") {
+      width = 480;
+      height = 854;
+    }
+    const srcWidth = Math.min(1080, Math.max(480, width));
+    const targetDur = Math.max(3, Number(studioState.totalDuration) || 20);
+    const totalFrames = Math.round(targetDur * fps);
+    const segs = studioState.cutSegments || [];
+
+    pauseStudioPreview();
+    studioState.isExporting = true;
+    const streams = new Map(); // seg index -> { s, idx, img, clipId }
+    let jobId = "";
+    const closeSeg = (si) => {
+      const st = streams.get(si);
+      if (!st) return;
+      st.s.close();
+      if (st.img && st.img.close) st.img.close();
+      streams.delete(si);
+    };
+    let encoder = null;
+    try {
+      // Output encoding: hardware/software H.264 via WebCodecs (fast, works in a hidden window).
+      // canvas.toBlob JPEG is the fallback; Chrome runs it at low priority (~1 s/frame at times).
+      const encCfg = {
+        codec: "avc1.640028",
+        width,
+        height,
+        bitrate: width >= 1080 ? 12_000_000 : width >= 720 ? 6_000_000 : 3_000_000,
+        framerate: fps,
+        avc: { format: "annexb" },
+        latencyMode: "quality",
+      };
+      let useH264 = false;
+      if (typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined") {
+        try {
+          const sup = await VideoEncoder.isConfigSupported(encCfg);
+          useH264 = Boolean(sup && sup.supported);
+        } catch (_) {}
+      }
+      const startForm = new FormData();
+      startForm.append("fps", String(fps));
+      startForm.append("codec", useH264 ? "h264" : "mjpeg");
+      const sr = await fetch("/api/studio/frame-render/start", { method: "POST", body: startForm });
+      if (!sr.ok) throw new Error(`เริ่มเรนเดอร์ไม่สำเร็จ (HTTP ${sr.status})`);
+      jobId = (await sr.json()).job_id;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+
+      const openSeg = (si) => {
+        if (si < 0 || si >= segs.length || streams.has(si)) return;
+        const seg = segs[si];
+        const clip = studioState.clips.find((c) => c.id === seg.clipId);
+        const q = frameSourceQuery(clip);
+        if (!q) throw new Error("คลิปนี้ไม่มีไฟล์ในเครื่อง");
+        const vd = clip.videoEl && Number.isFinite(clip.videoEl.duration) && clip.videoEl.duration > 0 ? clip.videoEl.duration : Number(clip.duration) || 0;
+        const start = vd > 0.5 ? (seg.trimStart || 0) % vd : seg.trimStart || 0;
+        const url = `/api/studio/clip-frames?${q}&start=${start.toFixed(3)}&dur=${(seg.duration + 0.5).toFixed(3)}&fps=${fps}&width=${srcWidth}`;
+        streams.set(si, { s: openJpegStream(url), idx: -1, img: null, clipId: clip.id });
+      };
+
+      let pending = [];
+      let pendingBytes = 0;
+      let upload = Promise.resolve();
+      let encErr = null;
+      if (useH264) {
+        encoder = new VideoEncoder({
+          output: (chunk) => {
+            const b = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(b);
+            pending.push(b);
+            pendingBytes += b.byteLength;
+          },
+          error: (e) => {
+            encErr = e;
+          },
+        });
+        encoder.configure(encCfg);
+      }
+      // wait for the encoder without timers (timers are throttled to 1 s in hidden windows)
+      const encoderRoom = () =>
+        new Promise((res) => {
+          if (!encoder || encoder.encodeQueueSize <= 6) return res();
+          encoder.addEventListener("dequeue", () => res(), { once: true });
+        });
+      const flush = () => {
+        if (!pending.length) return upload;
+        const body = new Blob(pending, { type: "application/octet-stream" });
+        pending = [];
+        pendingBytes = 0;
+        upload = upload.then(async () => {
+          const r = await fetch(`/api/studio/frame-render/${jobId}/frames`, { method: "POST", body });
+          if (!r.ok) throw new Error(`ส่งเฟรมไม่สำเร็จ (HTTP ${r.status})`);
+        });
+        return upload;
+      };
+      const toJpeg = () =>
+        new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("แปลงเฟรมไม่สำเร็จ"))), "image/jpeg", 0.92));
+
+      const scaleX = width / 1080;
+      const scaleY = height / 1920;
+      let lastUi = 0;
+      for (let i = 0; i < totalFrames; i++) {
+        const t = i / fps;
+        const seg = getActiveCutSegment(t);
+        const si = seg ? segs.indexOf(seg) : -1;
+        if (si >= 0) {
+          for (const k of [...streams.keys()]) if (k < si) closeSeg(k);
+          openSeg(si);
+          openSeg(si + 1); // prefetch the next cut so ffmpeg is already seeking
+          const st = streams.get(si);
+          const want = Math.max(0, Math.round((t - seg.start) * fps));
+          let jpg = null;
+          while (st.idx < want) {
+            const next = await st.s.next();
+            if (!next) break; // clip ended early: keep the last frame
+            st.idx++;
+            jpg = next;
+          }
+          if (jpg) {
+            const bmp = await createImageBitmap(new Blob([jpg], { type: "image/jpeg" }));
+            if (st.img && st.img.close) st.img.close();
+            st.img = bmp;
+          }
+          studioState.exportFrame = st.img ? { clipId: st.clipId, img: st.img, w: st.img.width, h: st.img.height } : null;
+        } else {
+          studioState.exportFrame = null;
+        }
+        ctx.save();
+        ctx.scale(scaleX, scaleY);
+        renderStudioFrameAt(ctx, 1080, 1920, t);
+        ctx.restore();
+        if (encoder) {
+          if (encErr) throw encErr;
+          const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+          encoder.encode(vf, { keyFrame: i % (fps * 2) === 0 });
+          vf.close();
+          await encoderRoom();
+        } else {
+          const jb = await toJpeg();
+          pending.push(jb);
+          pendingBytes += jb.size;
+        }
+        if (pending.length >= 15 || pendingBytes > 4e6) {
+          await upload; // at most one upload in flight
+          flush();
+        }
+        const now = performance.now();
+        if (typeof onProgress === "function" && now - lastUi > 200) {
+          lastUi = now;
+          try {
+            onProgress(Math.min(90, Math.round(((i + 1) / totalFrames) * 90)), t, targetDur);
+          } catch (_) {}
+        }
+      }
+      if (encoder) {
+        await encoder.flush();
+        if (encErr) throw encErr;
+        encoder.close();
+        encoder = null;
+      }
+      flush();
+      await upload;
+      for (const k of [...streams.keys()]) closeSeg(k);
+      studioState.exportFrame = null;
+
+      if (typeof onProgress === "function") {
+        try {
+          onProgress(93, targetDur, targetDur);
+        } catch (_) {}
+      }
+      const fin = new FormData();
+      fin.append("duration", String(targetDur));
+      if (studioState.voiceAudioDataUrl) {
+        try {
+          const ab = await (await fetch(studioState.voiceAudioDataUrl)).blob();
+          if (ab && ab.size) fin.append("audio", ab, "voice");
+        } catch (ae) {
+          console.warn("[Studio] voice fetch for frame render failed:", ae);
+        }
+      }
+      if (saveName) fin.append("save_name", saveName);
+      fin.append("return_body", returnBody ? "true" : "false");
+      const fr = await fetch(`/api/studio/frame-render/${jobId}/finish`, { method: "POST", body: fin });
+      jobId = ""; // finish always drops the job on the server
+      if (!fr.ok) {
+        const d = await fr.json().catch(() => ({}));
+        throw new Error(d.detail || `รวมไฟล์ไม่สำเร็จ (HTTP ${fr.status})`);
+      }
+      if (!returnBody) {
+        const d = await fr.json().catch(() => ({}));
+        return { mp4Blob: null, savedPath: d.saved_path || "", saveError: "" };
+      }
+      return {
+        mp4Blob: await fr.blob(),
+        savedPath: decodeURIComponent(fr.headers.get("X-Saved-Path") || ""),
+        saveError: decodeURIComponent(fr.headers.get("X-Save-Error") || ""),
+      };
+    } finally {
+      if (encoder) {
+        try {
+          encoder.close();
+        } catch (_) {}
+      }
+      for (const k of [...streams.keys()]) closeSeg(k);
+      studioState.exportFrame = null;
+      studioState.isExporting = false;
+      if (jobId) fetch(`/api/studio/frame-render/${jobId}/cancel`, { method: "POST" }).catch(() => {});
     }
   }
 
@@ -2970,7 +3333,23 @@
 
     try {
       const resMode = studioResolutionSelect?.value || studioState.exportResolution || "720p";
-      const { blob: recordedBlob, fps } = await recordTimelineToBlob(resMode, (pct, shown, total) => {
+      // Exact frame-by-frame render when every clip has a file on the server (downloaded clips)
+      let frameOut = null;
+      if (canFrameRender()) {
+        try {
+          frameOut = await renderTimelineToMp4(resMode, (pct, shown, total) => {
+            if (studioExportProgressBar) studioExportProgressBar.style.width = `${pct}%`;
+            if (studioExportPctText) studioExportPctText.textContent = `${pct}%`;
+            if (studioExportProgressText) {
+              studioExportProgressText.textContent = `กำลังเรนเดอร์ทีละเฟรม ${shown.toFixed(1)}s / ${total.toFixed(1)}s (ย่อหน้าต่างทำงานอื่นได้)...`;
+            }
+          }, { saveName: exportFileStem(), returnBody: true });
+        } catch (fe) {
+          console.warn("[Studio] frame render failed, using live recording:", fe);
+          frameOut = null;
+        }
+      }
+      const { blob: recordedBlob, fps } = frameOut ? { blob: null, fps: 30 } : await recordTimelineToBlob(resMode, (pct, shown, total) => {
         if (studioExportProgressBar) studioExportProgressBar.style.width = `${pct}%`;
         if (studioExportPctText) studioExportPctText.textContent = `${pct}%`;
         if (studioExportProgressText) {
@@ -2984,10 +3363,12 @@
         studioExportProgressText.textContent = "กำลังแปลงเป็นไฟล์ .MP4 (H.264 + AAC) และเซฟลงโฟลเดอร์...";
       }
 
-      let { mp4Blob, savedPath, saveError, convertError } = await convertRecordingToMp4(recordedBlob, fps, {
-        saveName: exportFileStem(),
-        returnBody: true,
-      });
+      let { mp4Blob, savedPath, saveError, convertError } = frameOut
+        ? { ...frameOut, convertError: "" }
+        : await convertRecordingToMp4(recordedBlob, fps, {
+            saveName: exportFileStem(),
+            returnBody: true,
+          });
 
       // Ultimate Fallback: If backend FFmpeg fails, do NOT lose user's work!
       // Provide the recorded video blob directly so user can preview and download immediately.
@@ -3719,6 +4100,8 @@
     }),
     recordTimelineToBlob,
     convertRecordingToMp4,
+    renderTimelineToMp4,
+    canFrameRender,
     resolution: () => studioResolutionSelect?.value || studioState.exportResolution || "720p",
     keys: () => ({ gemini: studioState.geminiKeysText || "", openrouter: studioState.openrouterKeysText || "" }),
     voiceOptions: getVoiceOptions,

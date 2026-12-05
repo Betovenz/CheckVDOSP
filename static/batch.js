@@ -518,6 +518,7 @@
       <label class="flex items-center gap-2 text-xs text-slate-300 pr-2 border-r border-slate-700 cursor-pointer"><input type="checkbox" data-bar="sel-all" ${n && n === total ? "checked" : ""} class="w-4 h-4 accent-rose-500">เลือก <b class="text-white">${n}</b>/${total}</label>
       <button type="button" data-bar="add" class="px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white">➕ เพิ่มโปรเจค (วางลิงก์ Shopee หลายลิงก์)</button>
       <button type="button" data-bar="delete" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-900/60 border border-rose-500/50 text-rose-300 text-xs font-bold disabled:opacity-50 disabled:hover:bg-slate-800" ${!n ? "disabled" : ""}>🗑️ ลบที่เลือก (${n})</button>
+      <button type="button" data-bar="copy" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-sky-500/50 text-sky-300 text-xs font-bold disabled:opacity-50 disabled:hover:bg-slate-800" ${!n ? "disabled" : ""}>📋 คัดลอกลิงก์ที่เลือก (${n})</button>
       <div class="flex-1"></div>
       <button type="button" data-bar="gen" class="px-3 py-2 rounded-xl bg-gradient-to-r from-orange-500 via-rose-500 to-fuchsia-600 text-xs font-extrabold text-white shadow-lg shadow-rose-500/20 disabled:opacity-60" ${!n ? "disabled" : ""}>${genBusy ? `⏳ กำลังเจน (${state.genActive + state.genQueue.length})` : `✨ เจนบท + เสียง (${n})`}</button>
       <button type="button" data-bar="censor" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-rose-500/40 text-rose-200 text-xs font-bold disabled:opacity-60" ${!czCount ? "disabled" : ""}>${state.censorRunning ? `⏳ เซนเซอร์ (${state.censorQueue.length + 1})` : `🀄 เซนเซอร์ที่เปิดไว้ (${czCount})`}</button>
@@ -553,7 +554,7 @@
               </div>`;
             })
             .join("")}</div>
-          <div class="text-[10px] text-slate-500">⏱️ เหลืออีกประมาณ ${Math.max(1, Math.round(remainSec / 60))} นาที · ย่อหน้าต่างได้ แต่อย่าปิดแอปหรือรีเฟรช</div>`
+          <div class="text-[10px] text-slate-500">⏱️ เหลืออีกประมาณ ${Math.max(1, Math.round(remainSec / 60))} นาที · ย่อหน้าต่างทำงานอื่นได้ · อย่าปิดแอปหรือรีเฟรช</div>`
         : `<div class="text-[11px] text-slate-500">ยังไม่มีคิว — เลือกโปรเจคแล้วกด 🎬 เรนเดอร์ที่เลือก ระบบจะเรนเดอร์ทีละโปรเจคแล้วเซฟลงโฟลเดอร์ให้</div>`}`;
   }
 
@@ -1144,9 +1145,32 @@
       refreshSoon(p);
       runtime = await enterProject(p, null);
       p._renderPhase = "record";
-      const rec = await E().recordTimelineToBlob(E().resolution(), (pct) => {
+      // Exact frame-by-frame render (no stutter, works minimized); live recording as fallback
+      if (E().canFrameRender()) {
+        let out = null;
+        try {
+          out = await E().renderTimelineToMp4(
+            E().resolution(),
+            (pct) => {
+              p._renderPct = pct;
+              p._renderLabel = pct >= 91 ? "รวมไฟล์…" : `${pct}%`;
+              refreshSoon(p);
+            },
+            { saveName: fileStem(p), returnBody: false }
+          );
+        } catch (fe) {
+          console.warn("[Batch] frame render failed, using live recording:", fe);
+        }
+        if (out) {
+          p.outputPath = out.savedPath || "";
+          p.st.render = "done";
+          delete p.err.render;
+          return;
+        }
+      }
+      const rec = await E().recordTimelineToBlob(E().resolution(), (pct, _shown, _total, waiting) => {
         p._renderPct = pct;
-        p._renderLabel = `${pct}%`;
+        p._renderLabel = waiting ? (document.hidden ? `${pct}% ⏸ หยุดรอ (เปิดหน้านี้ไว้)` : `${pct}% ⏸ รอวิดีโอ`) : `${pct}%`;
         refreshSoon(p);
       });
       exitProject(runtime);
@@ -1586,6 +1610,38 @@
     toast(`🗑️ ลบแล้ว ${list.length} โปรเจค`, false, 2500);
   }
 
+  // Copies the Shopee links of the selected projects, one per line (card order)
+  async function copySelectedLinks() {
+    const sel = selected();
+    const links = sel.map((p) => (p.shopeeUrl || "").trim()).filter(Boolean);
+    if (!links.length) {
+      toast("โปรเจคที่เลือกยังไม่มีลิงก์ Shopee");
+      return;
+    }
+    const text = links.join("\n");
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        ok = document.execCommand("copy");
+      } catch (_) {}
+      ta.remove();
+    }
+    if (!ok) {
+      toast("คัดลอกไม่สำเร็จ");
+      return;
+    }
+    const skipped = sel.length - links.length;
+    toast(`📋 คัดลอกแล้ว ${links.length} ลิงก์${skipped ? ` (ข้าม ${skipped} โปรเจคที่ไม่มีลิงก์)` : ""}`, false, 2500);
+  }
+
   function removeProjects(list) {
     const ids = new Set(list.map((p) => p.id));
     if (ids.has(state.pv.pid)) closePreview();
@@ -1622,6 +1678,7 @@
         else if (a === "censor") censorSelected();
         else if (a === "render") renderSelected();
         else if (a === "delete") deleteSelected();
+        else if (a === "copy") copySelectedLinks();
         else if (a === "stop") {
           state.renderStop = true;
           renderActionBar();

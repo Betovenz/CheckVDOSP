@@ -34,6 +34,7 @@ from services.shopee_service import (
 from services.net_guard import guarded_client
 from services import batch_service
 from services import cache_service
+from services import frame_render_service
 from services import xhs_service
 from services.xhs_browser import xhs_browser
 from services.downloader import (
@@ -1233,6 +1234,114 @@ async def api_studio_censor_chinese_upload(
             }
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"เซนเซอร์ภาษาจีนไม่สำเร็จ: {exc}")
+
+
+# ---------------------------------------------------------------- frame-by-frame render
+def _frame_source_path(kind: str, key: str, platform: str, id: str) -> Path:
+    if kind == "censored":
+        safe_key = re.sub(r"[^a-zA-Z0-9_\-]", "", key)[:80]
+        path = CLIP_CACHE_DIR / f"{safe_key}.censored.mp4"
+    else:
+        _, path = _clip_cache_key_and_path(platform, id)
+    if not path.exists() or path.stat().st_size <= 10000:
+        raise HTTPException(status_code=404, detail="ไม่พบไฟล์คลิปในเครื่อง")
+    return path
+
+
+@app.get("/api/studio/clip-frames")
+async def api_studio_clip_frames(
+    kind: str = Query("clip"),
+    key: str = Query(""),
+    platform: str = Query(""),
+    id: str = Query(""),
+    start: float = Query(0.0),
+    dur: float = Query(3.0),
+    fps: int = Query(30),
+    width: int = Query(720),
+):
+    """JPEG frames (concatenated) of one cut, decoded by ffmpeg for the frame-by-frame render."""
+    path = _frame_source_path(kind, key, platform, id)
+    cache_service.touch(path)
+    return StreamingResponse(
+        frame_render_service.clip_frames(path, start, dur, fps, width),
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/studio/frame-render/start")
+async def api_studio_frame_render_start(fps: int = Form(30), codec: str = Form("mjpeg")):
+    job = await asyncio.to_thread(frame_render_service.start_job, fps, codec)
+    return {"job_id": job.id, "fps": job.fps, "codec": job.codec}
+
+
+@app.post("/api/studio/frame-render/{job_id}/frames")
+async def api_studio_frame_render_frames(job_id: str, request: Request):
+    job = frame_render_service.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="ไม่พบงานเรนเดอร์")
+    data = await request.body()
+    try:
+        await asyncio.to_thread(job.write, data)
+    except Exception as exc:
+        frame_render_service.drop_job(job_id)
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"ok": True}
+
+
+@app.post("/api/studio/frame-render/{job_id}/cancel")
+async def api_studio_frame_render_cancel(job_id: str):
+    await asyncio.to_thread(frame_render_service.drop_job, job_id)
+    return {"ok": True}
+
+
+@app.post("/api/studio/frame-render/{job_id}/finish")
+async def api_studio_frame_render_finish(
+    job_id: str,
+    duration: float = Form(...),
+    audio: Optional[UploadFile] = File(None),
+    save_name: str = Form(""),
+    return_body: bool = Form(True),
+):
+    job = frame_render_service.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="ไม่พบงานเรนเดอร์")
+    try:
+        audio_path = None
+        if audio is not None:
+            audio_path = os.path.join(job.dir, "voice_input")
+            with open(audio_path, "wb") as f:
+                while chunk := await audio.read(1024 * 1024):
+                    f.write(chunk)
+            if os.path.getsize(audio_path) == 0:
+                audio_path = None
+        out_path = await asyncio.to_thread(job.finish, audio_path, duration)
+
+        saved_path = ""
+        save_error = ""
+        if save_name.strip():
+            try:
+                saved_path = str(await asyncio.to_thread(batch_service.save_to_output, out_path, save_name, "mp4"))
+            except Exception as save_exc:
+                save_error = str(save_exc)
+                if not return_body:
+                    raise HTTPException(status_code=500, detail=f"บันทึกไฟล์ลงโฟลเดอร์ไม่สำเร็จ: {save_exc}")
+        if not return_body:
+            return {"status": "ok", "saved_path": saved_path}
+        with open(out_path, "rb") as f:
+            mp4_bytes = f.read()
+        headers = {"Content-Disposition": 'attachment; filename="ai-review-video.mp4"'}
+        if saved_path:
+            headers["X-Saved-Path"] = quote(saved_path)
+        if save_error:
+            headers["X-Save-Error"] = quote(save_error)
+        return Response(content=mp4_bytes, media_type="video/mp4", headers=headers)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        await asyncio.to_thread(frame_render_service.drop_job, job_id)
 
 
 @app.post("/api/studio/convert-mp4")
