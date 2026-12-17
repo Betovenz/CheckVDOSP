@@ -215,9 +215,9 @@ async def _probe_key(client: httpx.AsyncClient, key: str) -> Tuple[Optional[str]
     }
     last_err = ""
     for model in GEMINI_TEXT_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, json=payload, headers={"x-goog-api-key": key})
         except Exception as exc:
             last_err = str(exc)
             continue
@@ -544,7 +544,7 @@ async def generate_product_review_script(
 
     for key in keys:
         for m in models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
             gen_cfg: Dict[str, Any] = {
                 "responseMimeType": "application/json",
                 "temperature": 0.65,
@@ -558,7 +558,7 @@ async def generate_product_review_script(
             }
             try:
                 async with httpx.AsyncClient(timeout=20.0) as client:
-                    resp = await client.post(url, json=payload)
+                    resp = await client.post(url, json=payload, headers={"x-goog-api-key": key})
                     if resp.status_code != 200:
                         continue
                     data = resp.json()
@@ -727,7 +727,7 @@ async def _synthesize_gemini_tts(
     last_err = ""
     for key in keys:
         for model in tts_models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             payload = {
                 "contents": [
                     {
@@ -751,7 +751,7 @@ async def _synthesize_gemini_tts(
             }
             try:
                 async with httpx.AsyncClient(timeout=28.0) as client:
-                    resp = await client.post(url, json=payload)
+                    resp = await client.post(url, json=payload, headers={"x-goog-api-key": key})
                     if resp.status_code != 200:
                         last_err = f"HTTP {resp.status_code}"
                         continue

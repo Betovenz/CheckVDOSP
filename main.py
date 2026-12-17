@@ -10,7 +10,6 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -30,6 +29,7 @@ from services.shopee_service import (
     translate_to_chinese,
     update_channel_label,
 )
+from services.net_guard import guarded_client
 from services.downloader import (
     USER_AGENT,
     download_with_ytdlp,
@@ -54,12 +54,40 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# This app holds API keys and login cookies, so it only answers its own page on this machine.
+# No CORS: other websites must not be able to read /api responses or drive the API.
+# Extra hostnames (e.g. a LAN IP when running with --host 0.0.0.0) can be allowed with
+# HUB_ALLOWED_HOSTS="192.168.1.20,mypc.local".
+_ALLOWED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"} | {
+    h.strip().lower() for h in os.environ.get("HUB_ALLOWED_HOSTS", "").split(",") if h.strip()
+}
+
+
+def _hostname(netloc: str) -> str:
+    netloc = (netloc or "").strip().lower()
+    if netloc.startswith("["):
+        return netloc.split("]", 1)[0] + "]"
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
+
+
+@app.middleware("http")
+async def same_origin_guard(request: Request, call_next):
+    # Host check blocks DNS-rebinding (evil.com resolving to 127.0.0.1)
+    host = request.headers.get("host", "")
+    if _hostname(host) not in _ALLOWED_HOSTS:
+        return JSONResponse(status_code=403, content={"detail": "Forbidden host"})
+    # Origin check blocks cross-site fetch/form posts from other websites
+    origin = request.headers.get("origin")
+    if origin and origin != "null":
+        origin_netloc = origin.split("://", 1)[-1].rstrip("/")
+        if origin_netloc.lower() != host.lower():
+            return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked"})
+    elif request.url.path.startswith("/api/") and (
+        origin == "null" or request.headers.get("sec-fetch-site") == "cross-site"
+    ):
+        # e.g. <img src="http://localhost:8000/api/..."> embedded in another website
+        return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked"})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -287,7 +315,7 @@ async def proxy_image(url: str = Query(...)):
         "Referer": get_referer_for_url(url),
     }
     try:
-        async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=12.0) as client:
+        async with guarded_client(headers=headers, follow_redirects=True, timeout=12.0) as client:
             resp = await client.get(url)
             if resp.status_code != 200:
                 raise HTTPException(status_code=resp.status_code, detail="Image fetch failed")
@@ -371,13 +399,16 @@ async def stream_video(
     if "range" in request.headers:
         req_headers["Range"] = request.headers["range"]
 
-    client = httpx.AsyncClient(follow_redirects=True, timeout=30.0)
+    client = guarded_client(follow_redirects=True, timeout=30.0)
     req = client.build_request("GET", stream_target, headers=req_headers)
-    resp = await client.send(req, stream=True)
+    try:
+        resp = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Stream fetch failed: {exc}")
 
     response_headers = {
         "Accept-Ranges": "bytes",
-        "Access-Control-Allow-Origin": "*",
     }
     for h in ["content-length", "content-range", "content-type"]:
         if h in resp.headers:
@@ -535,8 +566,7 @@ async def get_settings():
     return {
         "has_guest_session": has_guest,
         "has_user_cookie": bool(user_cookie),
-        "douyin_cookie": user_cookie,
-        "shopee_cookie": sh_cookie,
+        "has_shopee_cookie": bool(sh_cookie),
     }
 
 
@@ -716,7 +746,7 @@ async def api_studio_clip_file(
         return FileResponse(
             path=str(cached_path),
             media_type="video/mp4",
-            headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600"},
+            headers={"Cache-Control": "public, max-age=3600"},
         )
 
     stream_target = direct_url.strip()
@@ -742,7 +772,7 @@ async def api_studio_clip_file(
     }
     tmp_path = cached_path.with_suffix(".part")
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=45.0) as client:
+        async with guarded_client(follow_redirects=True, timeout=45.0) as client:
             async with client.stream("GET", stream_target, headers=req_headers) as resp:
                 if resp.status_code >= 400:
                     raise HTTPException(status_code=502, detail="ดาวน์โหลดไฟล์คลิปต้นฉบับไม่สำเร็จ")
@@ -762,7 +792,7 @@ async def api_studio_clip_file(
     return FileResponse(
         path=str(cached_path),
         media_type="video/mp4",
-        headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "public, max-age=3600"},
     )
 
 
@@ -779,7 +809,6 @@ async def api_studio_convert_mp4(payload: StudioConvertMp4Request):
             media_type="video/mp4",
             headers={
                 "Content-Disposition": 'attachment; filename="ai-review-video.mp4"',
-                "Access-Control-Allow-Origin": "*",
             },
         )
     except Exception as exc:
@@ -813,7 +842,6 @@ async def api_studio_convert_mp4_file(
                 media_type="video/mp4",
                 headers={
                     "Content-Disposition": 'attachment; filename="ai-review-video.mp4"',
-                    "Access-Control-Allow-Origin": "*",
                 },
             )
         except Exception as exc:

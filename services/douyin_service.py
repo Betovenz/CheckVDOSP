@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from services.net_guard import guarded_client
 from services.douyin_signer import (
     DEFAULT_UA,
     mint_guest_douyin_cookies,
@@ -156,7 +157,7 @@ class DouyinService:
         if not target_url.startswith("http"):
             return None
 
-        async with httpx.AsyncClient(
+        async with guarded_client(
             headers={"User-Agent": self.user_agent},
             follow_redirects=True,
             timeout=12.0,

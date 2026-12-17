@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 import httpx
+from services.net_guard import guarded_client
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CHANNELS_FILE = BASE_DIR / "shopee_channels.json"
@@ -988,7 +989,7 @@ async def fetch_shopee_product_info(raw_input: str, custom_keyword: str = "") ->
     elif "-i." in url:
         link_type = "full_slug_link"
 
-    async with httpx.AsyncClient(timeout=12.0) as client:
+    async with guarded_client(timeout=12.0) as client:
         # Step 1: If short link (s.shopee.co.th / shp.ee), resolve redirect to get shop_id & item_id
         if not shop_id or not item_id:
             try:
