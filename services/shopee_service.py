@@ -515,6 +515,238 @@ BRAND_EN_TO_ZH: List[Tuple[str, str]] = [
 ]
 
 _ZH_TRANSLATION_CACHE: Dict[str, str] = {}
+_AI_KW_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _parse_ai_keywords_json(raw_text: str) -> Optional[Dict[str, Any]]:
+    text = (raw_text or "").strip()
+    if not text:
+        return None
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        cand = json.loads(text)
+        if isinstance(cand, dict) and cand.get("zh_keywords"):
+            return cand
+    except Exception:
+        pass
+    m = re.search(r"\{[\s\S]*\}", text)
+    if m:
+        try:
+            cand = json.loads(m.group(0))
+            if isinstance(cand, dict) and cand.get("zh_keywords"):
+                return cand
+        except Exception:
+            pass
+    return None
+
+
+def _sanitize_ai_zh_keywords(raw_kws: Any) -> List[str]:
+    if not isinstance(raw_kws, list):
+        return []
+    out: List[str] = []
+    for item in raw_kws:
+        kw = str(item or "").strip()
+        kw = re.sub(r'[#"\'`\[\]{}()【】]+', "", kw)
+        kw = re.sub(r'[\U00010000-\U0010ffff\u2600-\u27bf]+', "", kw)
+        kw = re.sub(r"\s+", " ", kw).strip()
+        if not kw or len(kw) > 28:
+            continue
+        if re.search(r"[\u0e00-\u0e7f]", kw):
+            continue
+        if len(re.findall(r"[\u4e00-\u9fff]", kw)) < 2:
+            continue
+        if kw not in out:
+            out.append(kw)
+        if len(out) >= 4:
+            break
+    return out
+
+
+async def generate_ai_search_keywords(
+    title: str,
+    description: str = "",
+    categories: Optional[List[str]] = None,
+    attributes: Optional[List[str]] = None,
+    api_key: str = "",
+    openrouter_api_key: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Use OpenRouter / Google Gemini LLM to understand the actual Shopee product
+    and generate accurate Simplified Chinese (zh-CN) search keywords for Douyin,
+    Bilibili & RedNote. Returns None on missing keys, timeout, or failure so
+    callers fall back cleanly to rule-based extraction.
+    """
+    clean_title = (title or "").strip()
+    if not clean_title:
+        return None
+
+    from services.video_studio_service import (
+        GEMINI_TEXT_MODELS,
+        OPENROUTER_TEXT_MODELS,
+        pick_rotated_keys,
+        pick_rotated_openrouter_keys,
+    )
+
+    or_keys = pick_rotated_openrouter_keys(openrouter_api_key)
+    g_keys = pick_rotated_keys(api_key)
+    if not or_keys and not g_keys:
+        return None
+
+    clean_desc = re.sub(r"\s+", " ", (description or "").strip())[:500]
+    cache_key = f"{clean_title}||{clean_desc[:120]}"
+    if cache_key in _AI_KW_CACHE:
+        return dict(_AI_KW_CACHE[cache_key])
+
+    cat_line = ", ".join(str(c).strip() for c in (categories or [])[:3] if str(c).strip())
+    attr_line = ", ".join(str(a).strip() for a in (attributes or [])[:5] if str(a).strip())
+
+    prompt_text = (
+        "You are an expert cross-border e-commerce researcher helping find short product demo/review videos on "
+        "Douyin (抖音), Xiaohongshu (小红书), and Bilibili.\n"
+        "Analyze the Shopee Thailand product below and return JSON ONLY (no markdown, no explanation):\n"
+        '{"thai_keyword": "<short Thai core product name>", "zh_keywords": ["<kw1>", "<kw2>", "<kw3>"]}\n\n'
+        "Product Data:\n"
+        f"- Title: {clean_title}\n"
+        + (f"- Categories: {cat_line}\n" if cat_line else "")
+        + (f"- Attributes: {attr_line}\n" if attr_line else "")
+        + (f"- Description: {clean_desc}\n" if clean_desc else "")
+        + "\nStrict Rules:\n"
+        "1. Identify the ACTUAL core physical product being sold. Ignore seller promos, free gifts, warranty/shipping claims, pack counts, or random shop/OEM English words.\n"
+        "2. Use natural Mainland Chinese consumer search terms used on Douyin/Xiaohongshu for this exact product.\n"
+        "3. Order `zh_keywords` as:\n"
+        "   - kw1: Pure core Chinese product noun (2-6 characters, highest video search recall).\n"
+        "   - kw2: Core Chinese noun + key function, material, or form factor (e.g. 硅胶马桶刷, 免打孔壁挂纸巾盒).\n"
+        "   - kw3: Core Chinese noun + 实测 or 测评 (for real demo/review videos).\n"
+        "4. Every keyword in `zh_keywords` MUST contain Chinese characters (\\u4e00-\\u9fff), NO Thai characters, NO # hashtags, NO emojis, length 2-24 chars.\n"
+        "5. Only keep a brand name if it is a famous international/Chinese brand (e.g. DJI, Xiaomi, Sony, Baseus, Ugreen)."
+    )
+
+    parsed: Optional[Dict[str, Any]] = None
+    used_model = ""
+
+    async def _call_gemini(client: httpx.AsyncClient, key: str, model: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        gen_cfg: Dict[str, Any] = {
+            "responseMimeType": "application/json",
+            "temperature": 0.2,
+            "maxOutputTokens": 300,
+        }
+        if "2.5-flash" in model and "lite" not in model:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        resp = await asyncio.wait_for(
+            client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": [{"text": prompt_text}]}],
+                    "generationConfig": gen_cfg,
+                },
+            ),
+            timeout=6.0,
+        )
+        if resp.status_code != 200:
+            return None, ""
+        data = resp.json()
+        parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+        raw = "".join(pt.get("text", "") for pt in parts if isinstance(pt, dict))
+        cand = _parse_ai_keywords_json(raw)
+        if cand and _sanitize_ai_zh_keywords(cand.get("zh_keywords")):
+            return cand, f"gemini:{model}"
+        return None, ""
+
+    async def _query_providers() -> Tuple[Optional[Dict[str, Any]], str]:
+        fast_g = ("gemini-2.5-flash-lite", "gemini-2.5-flash")
+        primary_g = [m for m in fast_g if m in GEMINI_TEXT_MODELS] or list(fast_g)
+        extra_g = [m for m in GEMINI_TEXT_MODELS if m not in primary_g]
+
+        # 1. Proven fast Gemini models first (typically ~1s with strict JSON output)
+        if g_keys:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                for k in g_keys:
+                    for model in primary_g:
+                        try:
+                            cand, used = await _call_gemini(client, k, model)
+                            if cand:
+                                return cand, used
+                        except Exception:
+                            continue
+
+        # 2. OpenRouter fallback (bounded per-call timeout against keepalive hangs)
+        if or_keys:
+            or_models = [m for m in OPENROUTER_TEXT_MODELS if "ernie" not in m][:3]
+            if "openrouter/free" not in or_models:
+                or_models.append("openrouter/free")
+            async with httpx.AsyncClient(timeout=7.0) as client:
+                for k in or_keys:
+                    for model in or_models:
+                        try:
+                            resp = await asyncio.wait_for(
+                                client.post(
+                                    "https://openrouter.ai/api/v1/chat/completions",
+                                    headers={
+                                        "Authorization": f"Bearer {k}",
+                                        "Content-Type": "application/json",
+                                        "HTTP-Referer": "http://localhost:8000",
+                                        "X-Title": "Douyin Bilibili Hub Keywords",
+                                    },
+                                    json={
+                                        "model": model,
+                                        "messages": [{"role": "user", "content": prompt_text}],
+                                        "temperature": 0.2,
+                                        "max_tokens": 900,
+                                    },
+                                ),
+                                timeout=7.0,
+                            )
+                            if resp.status_code != 200:
+                                continue
+                            data = resp.json()
+                            content = (
+                                ((data.get("choices") or [{}])[0].get("message") or {}).get("content")
+                                or ""
+                            )
+                            cand = _parse_ai_keywords_json(content)
+                            if cand and _sanitize_ai_zh_keywords(cand.get("zh_keywords")):
+                                actual = data.get("model") or model
+                                return cand, f"openrouter:{actual}"
+                        except Exception:
+                            continue
+
+        # 3. Remaining Gemini models fallback
+        if g_keys and extra_g:
+            async with httpx.AsyncClient(timeout=7.0) as client:
+                for k in g_keys:
+                    for model in extra_g:
+                        try:
+                            cand, used = await _call_gemini(client, k, model)
+                            if cand:
+                                return cand, used
+                        except Exception:
+                            continue
+        return None, ""
+
+    try:
+        parsed, used_model = await asyncio.wait_for(_query_providers(), timeout=22.0)
+    except Exception:
+        return None
+
+    if not parsed:
+        return None
+
+    zh_kws = _sanitize_ai_zh_keywords(parsed.get("zh_keywords"))
+    if not zh_kws:
+        return None
+
+    thai_kw = re.sub(r"\s+", " ", str(parsed.get("thai_keyword") or "").strip())[:60]
+    if not thai_kw:
+        thai_kw = extract_core_thai_keyword(clean_title, clean_desc)
+
+    result = {"thai_keyword": thai_kw, "zh_keywords": zh_kws, "model": used_model}
+    if len(_AI_KW_CACHE) > 250:
+        _AI_KW_CACHE.clear()
+    _AI_KW_CACHE[cache_key] = dict(result)
+    return result
 
 
 async def _translate_single_phrase_to_chinese(phrase: str) -> str:
@@ -675,17 +907,48 @@ async def translate_to_chinese(text: str) -> str:
 translate_thai_to_chinese = translate_to_chinese
 
 
-async def build_chinese_search_keywords(title: str, description: str = "", custom_keyword: str = "") -> Dict[str, Any]:
+async def build_chinese_search_keywords(
+    title: str,
+    description: str = "",
+    custom_keyword: str = "",
+    categories: Optional[List[str]] = None,
+    attributes: Optional[List[str]] = None,
+    use_ai: bool = True,
+    api_key: str = "",
+    openrouter_api_key: str = "",
+) -> Dict[str, Any]:
     """
     Build ordered Chinese search keywords (zh_keywords) and suggested search angles for Douyin, Bilibili & RedNote.
     Each keyword in zh_keywords is searched sequentially one-by-one in Chinese and displayed as soon as it finishes!
     """
-    if custom_keyword and custom_keyword.strip():
-        core_th = custom_keyword.strip()
-    else:
-        core_th = extract_core_thai_keyword(title, description)
+    has_custom = bool(custom_keyword and custom_keyword.strip())
+    keyword_source = "rule"
+    keyword_model = ""
+    ai_res = None
 
-    zh_list = await prepare_chinese_keywords(core_th, max_keywords=3)
+    if use_ai and not has_custom and (title or "").strip():
+        ai_res = await generate_ai_search_keywords(
+            title=title,
+            description=description,
+            categories=categories,
+            attributes=attributes,
+            api_key=api_key,
+            openrouter_api_key=openrouter_api_key,
+        )
+
+    if ai_res and ai_res.get("zh_keywords"):
+        core_th = ai_res["thai_keyword"]
+        zh_list = list(ai_res["zh_keywords"])
+        keyword_source = "ai"
+        keyword_model = ai_res.get("model") or ""
+    else:
+        if has_custom:
+            core_th = custom_keyword.strip()
+        else:
+            core_th = extract_core_thai_keyword(title, description)
+
+        zh_list = await prepare_chinese_keywords(core_th, max_keywords=3)
+
     first_zh = zh_list[0] if zh_list else core_th
 
     # Ensure if only 1-2 keywords were extracted for a product, we also have high-yield Chinese review/unboxing variants
@@ -712,6 +975,8 @@ async def build_chinese_search_keywords(title: str, description: str = "", custo
         "zh_keywords": zh_list,
         "translated_title_zh": primary_zh,
         "suggested_keywords": suggestions,
+        "keyword_source": keyword_source,
+        "keyword_model": keyword_model,
     }
 
 
@@ -1046,7 +1311,13 @@ async def fetch_via_shopee_get_pc(shop_id: str, item_id: str, cookie_str: str = 
     return None
 
 
-async def fetch_shopee_product_info(raw_input: str, custom_keyword: str = "") -> Dict[str, Any]:
+async def fetch_shopee_product_info(
+    raw_input: str,
+    custom_keyword: str = "",
+    use_ai_keywords: Optional[bool] = None,
+    api_key: str = "",
+    openrouter_api_key: str = "",
+) -> Dict[str, Any]:
     """
     Universal Shopee Product Link Resolver & Analyzer.
     Supports ALL Shopee link formats without requiring login:
@@ -1186,8 +1457,25 @@ async def fetch_shopee_product_info(raw_input: str, custom_keyword: str = "") ->
     if not title and custom_keyword:
         title = custom_keyword.strip()
 
+    if use_ai_keywords is None:
+        try:
+            from services.video_studio_service import load_studio_config
+            cfg = load_studio_config()
+            use_ai_keywords = bool((cfg.get("preferences") or {}).get("ai_keyword_enabled", True))
+        except Exception:
+            use_ai_keywords = True
+
     # Build Chinese search keywords & suggestions
-    kw_info = await build_chinese_search_keywords(title=title, description=description, custom_keyword=custom_keyword)
+    kw_info = await build_chinese_search_keywords(
+        title=title,
+        description=description,
+        custom_keyword=custom_keyword,
+        categories=categories,
+        attributes=attributes,
+        use_ai=bool(use_ai_keywords),
+        api_key=api_key,
+        openrouter_api_key=openrouter_api_key,
+    )
 
     # Extract short bullet highlights from attributes + description
     desc_highlights: List[str] = list(attributes[:3])
@@ -1223,5 +1511,7 @@ async def fetch_shopee_product_info(raw_input: str, custom_keyword: str = "") ->
         "zh_keywords": kw_info.get("zh_keywords", []),
         "translated_title_zh": kw_info["translated_title_zh"],
         "suggested_keywords": kw_info["suggested_keywords"],
+        "keyword_source": kw_info.get("keyword_source", "rule"),
+        "keyword_model": kw_info.get("keyword_model", ""),
         "expired_channels": expired_channels,
     }

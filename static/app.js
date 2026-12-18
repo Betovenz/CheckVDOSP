@@ -709,11 +709,21 @@ async function resolveDirectUrl(rawUrl, customKeyword = "", opts = {}) {
   )
     return;
 
+  const useAi = typeof window.getAiKeywordEnabled === "function" ? window.getAiKeywordEnabled() : true;
+  const hasKeys = typeof window.hasAiApiKeys === "function" ? window.hasAiApiKeys() : false;
+  const aiKeys = typeof window.getAiApiKeys === "function" ? window.getAiApiKeys() : {};
+
   state.excludeXhs = Boolean(opts.excludeXhs);
   resolveBtn.disabled = true;
   loadingState.classList.remove("hidden");
   emptyState.classList.add("hidden");
-  showToast("กำลังอ่านข้อมูลสินค้า Shopee และแปลคีย์เวิร์ดภาษาจีน...", true, 0);
+  showToast(
+    useAi && hasKeys && !customKeyword
+      ? "🤖 กำลังอ่านข้อมูลสินค้า Shopee และให้ AI คิดคำค้นหาภาษาจีน..."
+      : "กำลังอ่านข้อมูลสินค้า Shopee และแปลคีย์เวิร์ดภาษาจีน...",
+    true,
+    0
+  );
 
   try {
     const resp = await fetch("/api/shopee-analyze", {
@@ -725,6 +735,9 @@ async function resolveDirectUrl(rawUrl, customKeyword = "", opts = {}) {
         platform: sourcesParam(Boolean(opts.excludeXhs)),
         limit: BATCH_LIMIT_PER_PLATFORM,
         skip_search: true,
+        use_ai_keywords: useAi,
+        api_key: aiKeys.api_key || "",
+        openrouter_api_key: aiKeys.openrouter_api_key || "",
       }),
     });
     const data = await resp.json();
@@ -803,8 +816,9 @@ function renderShopeeProductCard(product, search) {
         <img src="${proxyImg(product.image)}" alt="${escapeHtml(product.title)}" class="w-full h-full object-cover" />
       </div>
       <div class="min-w-0 flex-1 space-y-1">
-        <div class="flex items-center gap-2 text-[11px]">
+        <div class="flex items-center gap-2 text-[11px] flex-wrap">
           ${product.price ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-bold">฿${escapeHtml(String(product.price))}</span>` : ""}
+          ${product.keyword_source === "ai" ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold" title="${escapeHtml(product.keyword_model || "AI")}">✨ AI คิดคำค้น</span>` : ""}
           <a href="${escapeHtml(product.canonical_url || product.input_url)}" target="_blank" rel="noopener" class="text-orange-400 hover:underline" title="${escapeHtml(idsTitle || "เปิดหน้าสินค้าใน Shopee")}">Shopee ↗</a>
         </div>
         <h4 class="text-xs font-bold text-white leading-snug line-clamp-2" title="${escapeHtml(product.title)}">${escapeHtml(product.title)}</h4>
@@ -1354,4 +1368,51 @@ window.getAppLastShopeeProduct = () => state.lastShopeeProduct;
     setCollapsed(collapsed);
     try { localStorage.setItem(KEY, String(collapsed)); } catch (_) {}
   });
+})();
+
+// ---- Page 1 AI Search Keyword Toggle ----
+(function setupPage1AiKeywordToggle() {
+  const toggleEl = document.getElementById("aiKeywordToggleP1");
+  const hintEl = document.getElementById("aiKeywordHintP1");
+  if (!toggleEl) return;
+
+  function syncUi() {
+    const enabled = typeof window.getAiKeywordEnabled === "function"
+      ? window.getAiKeywordEnabled()
+      : (localStorage.getItem("ai_keyword_enabled") !== "false");
+    const hasKeys = typeof window.hasAiApiKeys === "function"
+      ? window.hasAiApiKeys()
+      : Boolean((localStorage.getItem("studio_openrouter_api_keys") || "").trim() || (localStorage.getItem("studio_gemini_api_keys") || "").trim());
+    toggleEl.checked = enabled;
+    if (!hintEl) return;
+    if (!hasKeys) {
+      hintEl.textContent = "ใส่ API Key";
+      hintEl.className = "text-[10px] text-amber-400 hover:underline shrink-0";
+    } else if (enabled) {
+      hintEl.textContent = "✓ เปิดอยู่";
+      hintEl.className = "text-[10px] text-emerald-400 shrink-0";
+    } else {
+      hintEl.textContent = "ปิดอยู่";
+      hintEl.className = "text-[10px] text-slate-500 shrink-0";
+    }
+  }
+
+  toggleEl.addEventListener("change", () => {
+    if (typeof window.setAiKeywordEnabled === "function") {
+      window.setAiKeywordEnabled(toggleEl.checked);
+    } else {
+      try { localStorage.setItem("ai_keyword_enabled", String(toggleEl.checked)); } catch (_) {}
+    }
+    syncUi();
+  });
+
+  hintEl?.addEventListener("click", () => {
+    const hasKeys = typeof window.hasAiApiKeys === "function" ? window.hasAiApiKeys() : false;
+    if (!hasKeys) {
+      document.getElementById("openApiKeyModalBtn")?.click();
+    }
+  });
+
+  window.addEventListener("studio:ai-config-changed", syncUi);
+  syncUi();
 })();

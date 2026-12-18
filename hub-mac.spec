@@ -31,6 +31,7 @@ hiddenimports = [
     "services.batch_service",
     "services.cache_service",
     "services.frame_render_service",
+    "services.reels_post_service",
 ]
 
 for pkg in ("uvicorn", "yt_dlp", "imageio_ffmpeg", "edge_tts", "anyio", "curl_cffi", "rapidocr_onnxruntime", "onnxruntime"):

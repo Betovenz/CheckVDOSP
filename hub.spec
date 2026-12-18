@@ -26,6 +26,7 @@ hiddenimports = [
     "services.batch_service",
     "services.cache_service",
     "services.frame_render_service",
+    "services.reels_post_service",
 ]
 
 # Packages that load things dynamically and need to be pulled in whole.

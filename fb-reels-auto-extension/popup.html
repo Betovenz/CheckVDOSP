@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>FB Reels Auto Poster</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; width: 320px; margin: 0; padding: 14px; }
+    h2 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 10px; margin-bottom: 10px; font-size: 12px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .ok { color: #34d399; font-weight: 700; }
+    .err { color: #fb7185; font-weight: 700; }
+    button { width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; background: #10b981; color: #022c22; }
+    button:hover { opacity: 0.92; }
+    .sub { color: #94a3b8; font-size: 11px; margin-top: 6px; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <h2>🧩 FB Reels Auto Poster</h2>
+  <div class="card">
+    <div class="row">
+      <span>สถานะ Douyin Hub</span>
+      <span id="hubStatus">กำลังตรวจ...</span>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <span>คิวงานรอโพสต์</span>
+      <span id="queueCount">0</span>
+    </div>
+  </div>
+  <div class="card">
+    <label class="row" style="cursor:pointer;">
+      <span>เปิดรับงานโพสต์อัตโนมัติ</span>
+      <input type="checkbox" id="autoToggle" checked />
+    </label>
+  </div>
+  <button id="checkNowBtn">↻ เช็กคิวงานทันที</button>
+  <p class="sub">ล็อกอิน Facebook / Meta Business Suite ไว้ใน Chrome นี้ แล้วกดส่งโพสต์จากหน้า 4 ของ Douyin Hub ได้เลย</p>
+  <script src="popup.js"></script>
+</body>
+</html>

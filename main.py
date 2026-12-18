@@ -19,6 +19,7 @@ from services.bilibili_service import BilibiliService
 from services.douyin_service import DouyinService
 from services.shopee_service import (
     add_channel,
+    build_chinese_search_keywords,
     fetch_shopee_product_info,
     get_shopee_cookie,
     list_channels,
@@ -33,6 +34,7 @@ from services.shopee_service import (
 )
 from services.net_guard import guarded_client
 from services import batch_service
+from services import reels_post_service
 from services import cache_service
 from services import frame_render_service
 from services import xhs_service
@@ -84,7 +86,12 @@ async def same_origin_guard(request: Request, call_next):
     if _hostname(host) not in _ALLOWED_HOSTS:
         return JSONResponse(status_code=403, content={"detail": "Forbidden host"})
     # Origin check blocks cross-site fetch/form posts from other websites
+    # Exception: /ext/fb/* routes are called by our local Chrome Extension
     origin = request.headers.get("origin")
+    if request.url.path.startswith("/ext/fb/"):
+        if origin and not re.fullmatch(r"chrome-extension://[a-p]{32}", origin):
+            return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked"})
+        return await call_next(request)
     if origin and origin != "null":
         origin_netloc = origin.split("://", 1)[-1].rstrip("/")
         if origin_netloc.lower() != host.lower():
@@ -100,7 +107,7 @@ async def same_origin_guard(request: Request, call_next):
 @app.middleware("http")
 async def disable_static_cache(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path in ("/", "/index.html", "/app.js", "/studio.js", "/batch.js", "/styles.css"):
+    if request.url.path in ("/", "/index.html", "/app.js", "/studio.js", "/batch.js", "/reels.js", "/styles.css"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
@@ -120,6 +127,18 @@ class ShopeeAnalyzeRequest(BaseModel):
     platform: str = "all"
     limit: int = 75
     skip_search: bool = False
+    use_ai_keywords: Optional[bool] = None
+    api_key: str = ""
+    openrouter_api_key: str = ""
+
+
+class AiKeywordsRequest(BaseModel):
+    title: str
+    description: str = ""
+    categories: List[str] = []
+    attributes: List[str] = []
+    api_key: str = ""
+    openrouter_api_key: str = ""
 
 
 class SettingsRequest(BaseModel):
@@ -332,6 +351,9 @@ async def analyze_shopee_and_search(payload: ShopeeAnalyzeRequest):
         product = await fetch_shopee_product_info(
             raw_input=raw_url,
             custom_keyword=payload.custom_keyword or "",
+            use_ai_keywords=payload.use_ai_keywords,
+            api_key=payload.api_key or "",
+            openrouter_api_key=payload.openrouter_api_key or "",
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -360,6 +382,23 @@ async def analyze_shopee_and_search(payload: ShopeeAnalyzeRequest):
         "product": product,
         "search": search_data,
     }
+
+
+@app.post("/api/ai-keywords")
+async def api_ai_keywords(payload: AiKeywordsRequest):
+    title = (payload.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="กรุณาระบุชื่อสินค้า")
+    kw_info = await build_chinese_search_keywords(
+        title=title,
+        description=payload.description or "",
+        categories=payload.categories,
+        attributes=payload.attributes,
+        use_ai=True,
+        api_key=payload.api_key or "",
+        openrouter_api_key=payload.openrouter_api_key or "",
+    )
+    return {"status": "ok", **kw_info}
 
 
 @app.post("/api/resolve")
@@ -792,6 +831,9 @@ class StudioTestKeyRequest(BaseModel):
 
 class StudioShopeeInfoRequest(BaseModel):
     url: str
+    use_ai_keywords: Optional[bool] = None
+    api_key: str = ""
+    openrouter_api_key: str = ""
 
 
 class StudioGenerateRequest(BaseModel):
@@ -887,7 +929,12 @@ async def api_studio_shopee_info(payload: StudioShopeeInfoRequest):
     if not raw_url:
         raise HTTPException(status_code=400, detail="กรุณาวางลิงก์สินค้า Shopee")
     try:
-        product = await fetch_shopee_product_info(raw_input=raw_url)
+        product = await fetch_shopee_product_info(
+            raw_input=raw_url,
+            use_ai_keywords=payload.use_ai_keywords,
+            api_key=payload.api_key or "",
+            openrouter_api_key=payload.openrouter_api_key or "",
+        )
         return {"status": "ok", "product": product}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -1571,6 +1618,372 @@ async def api_studio_upload_clip(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="ไฟล์วิดีโอเล็กเกินไปหรือเสียหาย")
     tmp_path.replace(cached_path)
     return {"status": "ok", "platform": "pc", "id": clip_id, "title": file.filename or "คลิปจากเครื่อง"}
+
+
+# ---------------------------------------------------------------------------
+# Page 4: Video Posting & Facebook Reels Manager (from VSO_ai)
+# ---------------------------------------------------------------------------
+class ReelsAssignRequest(BaseModel):
+    jsonFiles: List[str] = []
+    mode: str = "single"
+    pageId: str = ""
+
+
+class ReelsPublishRequest(BaseModel):
+    jsonFiles: List[str] = []
+    mode: str = "now"
+    startAtMs: Optional[int] = None
+    intervalMinutes: Optional[int] = None
+    pageId: str = ""
+    aiLabel: Optional[bool] = None
+
+
+class ReelsPublishPagesRequest(BaseModel):
+    pageIds: List[str] = []
+    perPage: int = 3
+    mode: str = "now"
+    startAtMs: Optional[int] = None
+    intervalMinutes: Optional[int] = None
+
+
+class ReelsCancelScheduleRequest(BaseModel):
+    jsonFiles: List[str] = []
+
+
+class ReelsShopeeLinkRequest(BaseModel):
+    jsonFile: str
+    shopeeUrl: str
+    api_key: str = ""
+    openrouter_api_key: str = ""
+
+
+class ReelsRegenCaptionRequest(BaseModel):
+    jsonFile: str
+    api_key: str = ""
+    openrouter_api_key: str = ""
+
+
+class ReelsUpdateCaptionRequest(BaseModel):
+    jsonFile: str
+    caption: str = ""
+
+
+class ReelsDeleteRequest(BaseModel):
+    jsonFile: str
+
+
+class ReelsPageRequest(BaseModel):
+    pageId: str = ""
+    pageToken: str = ""
+    pageName: str = ""
+
+
+class ReelsExtHelloRequest(BaseModel):
+    version: str = ""
+    autoEnabled: bool = True
+
+
+class ReelsExtResultRequest(BaseModel):
+    jobId: str
+    ok: bool = False
+    error: str = ""
+    postUrl: str = ""
+
+
+class ReelsExtJobActionRequest(BaseModel):
+    jobId: str
+
+
+class ReelsTogglePageRequest(BaseModel):
+    pageId: str
+    disabled: bool
+
+
+class ReelsSettingsRequest(BaseModel):
+    fbIntervalMinutes: Optional[int] = None
+    fbAfterPost: Optional[str] = None
+    autoAssignPages: Optional[bool] = None
+    aiLabel: Optional[bool] = None
+    captionPrompt: Optional[str] = None
+
+
+@app.get("/api/reels/state")
+async def api_reels_state():
+    return await asyncio.to_thread(reels_post_service.sync_library)
+
+
+@app.post("/api/reels/sync")
+async def api_reels_sync():
+    return await asyncio.to_thread(reels_post_service.sync_library)
+
+
+@app.post("/api/reels/upload")
+async def api_reels_upload(
+    files: List[UploadFile] = File(...),
+    shopeeUrl: str = Form(""),
+    api_key: str = Form(""),
+    openrouter_api_key: str = Form(""),
+):
+    saved = []
+    for f in files:
+        content = await f.read()
+        if len(content) < 4096:
+            continue
+        meta = await reels_post_service.save_uploaded_video(
+            filename=f.filename or "video.mp4",
+            content=content,
+            shopee_url=shopeeUrl,
+            api_key=api_key,
+            openrouter_api_key=openrouter_api_key,
+        )
+        saved.append(meta)
+    if not saved:
+        raise HTTPException(status_code=400, detail="ไม่พบไฟล์วิดีโอที่ถูกต้องสำหรับอัปโหลด")
+    return {"status": "ok", "uploaded": len(saved), "items": saved}
+
+
+@app.get("/api/reels/video/{filename}")
+async def api_reels_video(filename: str):
+    out_dir = batch_service.get_output_dir().resolve()
+    safe_name = Path(filename).name
+    target = (out_dir / safe_name).resolve()
+    if target.parent != out_dir or not target.exists() or target.suffix.lower() != ".mp4":
+        raise HTTPException(status_code=404, detail="ไม่พบไฟล์วิดีโอ")
+    return FileResponse(str(target), media_type="video/mp4")
+
+
+@app.post("/api/reels/assign-pages")
+async def api_reels_assign_pages(payload: ReelsAssignRequest):
+    updated = await asyncio.to_thread(
+        reels_post_service.assign_pages, payload.jsonFiles, payload.mode, payload.pageId
+    )
+    return {"status": "ok", "updated": updated}
+
+
+@app.post("/api/reels/auto-assign")
+async def api_reels_auto_assign():
+    updated = await asyncio.to_thread(reels_post_service.auto_assign_library_clips)
+    return {"status": "ok", "updated": updated}
+
+
+@app.post("/api/reels/set-shopee-link")
+async def api_reels_set_shopee_link(payload: ReelsShopeeLinkRequest):
+    try:
+        meta = await reels_post_service.set_shopee_link_for_reel(
+            json_file=payload.jsonFile,
+            shopee_url=payload.shopeeUrl,
+            api_key=payload.api_key,
+            openrouter_api_key=payload.openrouter_api_key,
+        )
+        return {"status": "ok", **meta}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/regen-caption")
+async def api_reels_regen_caption(payload: ReelsRegenCaptionRequest):
+    try:
+        meta = await reels_post_service.regen_caption_for_reel(
+            json_file=payload.jsonFile,
+            api_key=payload.api_key,
+            openrouter_api_key=payload.openrouter_api_key,
+        )
+        return {"status": "ok", **meta}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/update-caption")
+async def api_reels_update_caption(payload: ReelsUpdateCaptionRequest):
+    try:
+        meta = await asyncio.to_thread(
+            reels_post_service.update_caption_for_reel, payload.jsonFile, payload.caption
+        )
+        return {"status": "ok", **meta}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/delete")
+async def api_reels_delete(payload: ReelsDeleteRequest):
+    try:
+        await asyncio.to_thread(reels_post_service.delete_reel, payload.jsonFile)
+        return {"status": "ok"}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/publish")
+async def api_reels_publish(payload: ReelsPublishRequest):
+    try:
+        res = reels_post_service.start_publish_reels(
+            json_files=payload.jsonFiles,
+            mode=payload.mode,
+            start_at_ms=payload.startAtMs,
+            interval_minutes=payload.intervalMinutes,
+        )
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/publish-pages")
+async def api_reels_publish_pages(payload: ReelsPublishPagesRequest):
+    try:
+        res = reels_post_service.start_publish_pages(
+            page_ids=payload.pageIds,
+            per_page=payload.perPage,
+            mode=payload.mode,
+            start_at_ms=payload.startAtMs,
+            interval_minutes=payload.intervalMinutes,
+        )
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/cancel-schedule")
+async def api_reels_cancel_schedule(payload: ReelsCancelScheduleRequest):
+    try:
+        res = await reels_post_service.cancel_scheduled_reels(payload.jsonFiles)
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/pages/test")
+async def api_reels_test_page(payload: ReelsPageRequest):
+    try:
+        info = await reels_post_service.test_page_connection(payload.pageId, payload.pageToken)
+        return {"status": "ok", "id": info["id"], "name": info["name"], "exchanged": info["exchanged"]}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/pages/add")
+async def api_reels_add_page(payload: ReelsPageRequest):
+    try:
+        res = await reels_post_service.add_or_update_page(payload.pageId, payload.pageToken, payload.pageName)
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/reels/ext-publish")
+async def api_reels_ext_publish(payload: ReelsPublishRequest):
+    try:
+        res = reels_post_service.enqueue_extension_posts(
+            json_files=payload.jsonFiles,
+            mode=payload.mode,
+            start_at_ms=payload.startAtMs,
+            interval_minutes=payload.intervalMinutes,
+            ai_label=payload.aiLabel,
+        )
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/ext/fb/hello")
+async def api_ext_fb_hello(payload: ReelsExtHelloRequest):
+    return reels_post_service.ext_hello(payload.model_dump())
+
+
+@app.get("/ext/fb/queue")
+async def api_ext_fb_queue():
+    return await asyncio.to_thread(reels_post_service.ext_get_queue)
+
+
+@app.post("/ext/fb/enqueue")
+async def api_ext_fb_enqueue(payload: ReelsPublishRequest):
+    try:
+        res = reels_post_service.enqueue_extension_posts(
+            json_files=payload.jsonFiles,
+            mode=payload.mode,
+            start_at_ms=payload.startAtMs,
+            interval_minutes=payload.intervalMinutes,
+            target_page_id=payload.pageId,
+            ai_label=payload.aiLabel,
+        )
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/ext/fb/run-now")
+async def api_ext_fb_run_now(payload: ReelsExtJobActionRequest):
+    return reels_post_service.ext_run_now(payload.jobId)
+
+
+@app.post("/ext/fb/cancel")
+async def api_ext_fb_cancel(payload: ReelsExtJobActionRequest):
+    return reels_post_service.ext_cancel_job(payload.jobId)
+
+
+@app.get("/ext/fb/poll")
+async def api_ext_fb_poll():
+    job = reels_post_service.ext_poll()
+    return {"job": job}
+
+
+@app.get("/ext/fb/video/{filename}")
+async def api_ext_fb_video(filename: str):
+    out_dir = batch_service.get_output_dir().resolve()
+    safe_name = Path(filename).name
+    target = (out_dir / safe_name).resolve()
+    if target.parent != out_dir or not target.exists() or target.suffix.lower() != ".mp4":
+        raise HTTPException(status_code=404, detail="ไม่พบไฟล์วิดีโอ")
+    return FileResponse(str(target), media_type="video/mp4")
+
+
+@app.post("/ext/fb/result")
+async def api_ext_fb_result(payload: ReelsExtResultRequest):
+    return reels_post_service.ext_result(
+        job_id=payload.jobId,
+        ok=payload.ok,
+        error=payload.error,
+        post_url=payload.postUrl,
+    )
+
+
+@app.post("/api/reels/pages/toggle")
+async def api_reels_toggle_page(payload: ReelsTogglePageRequest):
+    pages = await asyncio.to_thread(reels_post_service.toggle_page, payload.pageId, payload.disabled)
+    return {"status": "ok", "pages": pages}
+
+
+@app.delete("/api/reels/pages/{page_id}")
+async def api_reels_delete_page(page_id: str):
+    pages = await asyncio.to_thread(reels_post_service.delete_page, page_id)
+    return {"status": "ok", "pages": pages}
+
+
+@app.post("/api/reels/settings")
+async def api_reels_save_settings(payload: ReelsSettingsRequest):
+    cfg = reels_post_service.load_reels_config()
+    if payload.fbIntervalMinutes is not None:
+        cfg["fbIntervalMinutes"] = max(0, min(1440, int(payload.fbIntervalMinutes)))
+    if payload.fbAfterPost in ("trash", "delete"):
+        cfg["fbAfterPost"] = payload.fbAfterPost
+    if payload.autoAssignPages is not None:
+        cfg["autoAssignPages"] = bool(payload.autoAssignPages)
+    if payload.aiLabel is not None:
+        cfg["aiLabel"] = bool(payload.aiLabel)
+    if payload.captionPrompt is not None:
+        cfg["captionPrompt"] = payload.captionPrompt.strip() or reels_post_service.DEFAULT_CAPTION_PROMPT
+    reels_post_service.save_reels_config(cfg)
+    auto_updated = 0
+    if payload.autoAssignPages:
+        auto_updated = await asyncio.to_thread(reels_post_service.auto_assign_library_clips)
+    return {"status": "ok", "autoUpdated": auto_updated}
+
+
+@app.post("/api/reels/reset-caption-prompt")
+async def api_reels_reset_caption_prompt():
+    cfg = reels_post_service.load_reels_config()
+    cfg["captionPrompt"] = reels_post_service.DEFAULT_CAPTION_PROMPT
+    reels_post_service.save_reels_config(cfg)
+    return {"status": "ok", "captionPrompt": cfg["captionPrompt"]}
 
 
 # Mount static frontend

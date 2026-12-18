@@ -27,3 +27,24 @@ pyarmor_runtime*
 
 # Page 3 batch projects + voice files (user data)
 data/batch/
+
+# --- Cleanup & Security ---
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.bat
+*.cmd
+*.sh
+.claude/
+.team/
+node_modules/
+__pycache__/
+*.pyc
+dist/
+build/
+*.zip
+*.bak
+*.log

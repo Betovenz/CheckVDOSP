@@ -332,9 +332,16 @@
     lastExportedMp4Url: "",
     lastExportedMp4Blob: null,
 
-    // API Keys
+    // API Keys & AI Keyword Mode
     geminiKeysText: "",
     openrouterKeysText: "",
+    aiKeywordEnabled: (() => {
+      try {
+        return localStorage.getItem("ai_keyword_enabled") !== "false";
+      } catch (_) {
+        return true;
+      }
+    })(),
   };
 
   // DOM Elements
@@ -460,7 +467,7 @@
   // 1. PAGE SWITCHER (Page 1: Search <-> Page 2: AI Video Studio)
   // ---------------------------------------------------------------------------
   function switchAppPage(targetPage) {
-    const target = targetPage === "studio" || targetPage === "batch" ? targetPage : "search";
+    const target = targetPage === "studio" || targetPage === "batch" || targetPage === "reels" ? targetPage : "search";
     const prev = studioState.activePage;
     // Page 3 owns the engine while it renders a batch / shows a project preview
     if (prev === "batch" && target !== "batch" && window.BatchApp && typeof window.BatchApp.beforeLeave === "function") {
@@ -472,11 +479,14 @@
     } catch (_) {}
     const isStudio = target === "studio";
     const isBatch = target === "batch";
+    const isReels = target === "reels";
 
     if (pageSearchView) pageSearchView.classList.toggle("hidden", target !== "search");
     if (pageStudioView) pageStudioView.classList.toggle("hidden", !isStudio);
     const pageBatchView = document.getElementById("pageBatchView");
     if (pageBatchView) pageBatchView.classList.toggle("hidden", !isBatch);
+    const pageReelsView = document.getElementById("pageReelsView");
+    if (pageReelsView) pageReelsView.classList.toggle("hidden", !isReels);
 
     const activeCls =
       "px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-1.5 whitespace-nowrap bg-gradient-to-r from-rose-500 via-indigo-500 to-sky-500 text-white shadow-md";
@@ -487,7 +497,14 @@
     if (navPage2Btn) navPage2Btn.className = isStudio ? activeCls : inactiveCls;
     const navPage3Btn = document.getElementById("navPage3Btn");
     if (navPage3Btn) navPage3Btn.className = isBatch ? activeCls : inactiveCls;
+    const navPage4Btn = document.getElementById("navPage4Btn");
+    if (navPage4Btn) navPage4Btn.className = isReels ? activeCls : inactiveCls;
 
+    if (isReels) {
+      pauseStudioPreview();
+      if (window.ReelsApp && typeof window.ReelsApp.onShow === "function") window.ReelsApp.onShow();
+      return;
+    }
     if (isBatch) {
       pauseStudioPreview();
       if (window.BatchApp && typeof window.BatchApp.onShow === "function") window.BatchApp.onShow();
@@ -598,6 +615,9 @@
         ? "w-2 h-2 rounded-full bg-emerald-400 shadow shadow-emerald-400"
         : "w-2 h-2 rounded-full bg-slate-500";
     }
+    window.dispatchEvent(new CustomEvent("studio:ai-config-changed", {
+      detail: { aiKeywordEnabled: Boolean(studioState.aiKeywordEnabled) },
+    }));
   }
 
   function openApiKeyModal() {
@@ -1668,7 +1688,12 @@
       const resp = await fetch("/api/studio/shopee-info", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: rawUrl }),
+        body: JSON.stringify({
+          url: rawUrl,
+          use_ai_keywords: Boolean(studioState.aiKeywordEnabled),
+          api_key: studioState.geminiKeysText || "",
+          openrouter_api_key: studioState.openrouterKeysText || "",
+        }),
       });
       const data = await resp.json();
       if (!resp.ok) {
@@ -3533,6 +3558,7 @@
     navPage1Btn?.addEventListener("click", () => switchAppPage("search"));
     navPage2Btn?.addEventListener("click", () => switchAppPage("studio"));
     document.getElementById("navPage3Btn")?.addEventListener("click", () => switchAppPage("batch"));
+    document.getElementById("navPage4Btn")?.addEventListener("click", () => switchAppPage("reels"));
     studioBackToSearchBtn?.addEventListener("click", () => switchAppPage("search"));
     studioGoSearchClipsBtn?.addEventListener("click", () => switchAppPage("search"));
 
@@ -4146,7 +4172,7 @@
     try {
       saved = localStorage.getItem("app_active_page") || "";
     } catch (_) {}
-    if ((saved === "studio" || saved === "batch") && studioState.activePage !== saved) switchAppPage(saved);
+    if ((saved === "studio" || saved === "batch" || saved === "reels") && studioState.activePage !== saved) switchAppPage(saved);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", restoreActivePage);
   else setTimeout(restoreActivePage, 0);
@@ -4333,6 +4359,7 @@
       sub_show_bg: Boolean(studioState.subShowBg),
       sub_pos_y: Number(studioState.subPosY ?? 77),
       export_resolution: studioResolutionSelect?.value || studioState.exportResolution || "720p",
+      ai_keyword_enabled: Boolean(studioState.aiKeywordEnabled),
     };
   }
 
@@ -4419,6 +4446,15 @@
       studioState.exportResolution = prefs.export_resolution;
       if (studioResolutionSelect) studioResolutionSelect.value = prefs.export_resolution;
     }
+    if (typeof prefs.ai_keyword_enabled === "boolean") {
+      studioState.aiKeywordEnabled = prefs.ai_keyword_enabled;
+      try {
+        localStorage.setItem("ai_keyword_enabled", String(prefs.ai_keyword_enabled));
+      } catch (_) {}
+      window.dispatchEvent(new CustomEvent("studio:ai-config-changed", {
+        detail: { aiKeywordEnabled: Boolean(studioState.aiKeywordEnabled) },
+      }));
+    }
     renderTemplateSelectorGrid();
     renderCurrentStudioFrame();
   }
@@ -4480,6 +4516,23 @@
   updateClipsUI();
   buildRandomCutPlan();
   initStudioEvents();
+  window.hasAiApiKeys = () => Boolean((studioState.openrouterKeysText || "").trim() || (studioState.geminiKeysText || "").trim());
+  window.getAiApiKeys = () => ({
+    api_key: studioState.geminiKeysText || "",
+    openrouter_api_key: studioState.openrouterKeysText || "",
+  });
+  window.getAiKeywordEnabled = () => Boolean(studioState.aiKeywordEnabled);
+  window.setAiKeywordEnabled = (val) => {
+    studioState.aiKeywordEnabled = Boolean(val);
+    try {
+      localStorage.setItem("ai_keyword_enabled", String(studioState.aiKeywordEnabled));
+    } catch (_) {}
+    scheduleSaveStudioPreferences();
+    window.dispatchEvent(new CustomEvent("studio:ai-config-changed", {
+      detail: { aiKeywordEnabled: Boolean(studioState.aiKeywordEnabled) },
+    }));
+  };
+
   const studioConfigReady = loadStudioConfigFromServer().catch(() => {});
   window.StudioEngine.configReady = studioConfigReady;
   loadOutputDir();

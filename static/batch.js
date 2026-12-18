@@ -36,6 +36,22 @@
     audioPid: null,
     saveScopePending: false,
   };
+  const randVid = {
+    open: false,
+    running: false,
+    stop: false,
+    targetPids: null,
+    count: 3,
+    mode: "append",
+    plats: ["douyin", "bilibili", "xhs"],
+    done: 0,
+    total: 0,
+    addedClips: 0,
+    okCards: 0,
+    skippedCards: 0,
+    notice: "",
+    logs: [],
+  };
 
   // ------------------------------------------------------------------ model helpers
   function uid() {
@@ -59,7 +75,11 @@
       subY: Number(E().get("subPosY") ?? 77),
       censorOn: true,
       randomize: false,
+      aiKeywords: typeof window.getAiKeywordEnabled === "function" ? window.getAiKeywordEnabled() : true,
       searchPlatforms: ["douyin", "bilibili", "xhs"],
+      randVidCount: 3,
+      randVidMode: "append",
+      randVidPlatforms: null,
     };
   }
 
@@ -181,6 +201,7 @@
 
   // ------------------------------------------------------------------ derived status
   function footageStatus(p) {
+    if (p._randBusy) return "busy";
     if (!p.clips.length) return "idle";
     if (p.clips.some((c) => c.status === "downloading" || c.status === "uploading")) return "busy";
     if (p.clips.every((c) => c.status === "error")) return "error";
@@ -312,13 +333,20 @@
 
   function kwRow(p) {
     const kws = Array.isArray(p.zhKeywords) ? p.zhKeywords : [];
-    if (!kws.length) return "";
-    return `<div class="flex flex-wrap items-center gap-1" title="คีย์เวิร์ดจีนจากสินค้า — กดเพื่อค้นวิดีโอที่เกี่ยวข้อง">
-      <span class="text-[10px] text-slate-500">🔎</span>
+    const hasTitle = Boolean(p.productName || p.productTitle);
+    if (!kws.length && !hasTitle) return "";
+    const icon = p.kwSource === "ai" ? "🤖" : "🔎";
+    const iconTitle = p.kwSource === "ai"
+      ? "คีย์เวิร์ดจีนจาก AI — กดเพื่อค้นวิดีโอที่เกี่ยวข้อง"
+      : "คีย์เวิร์ดจีนจากสินค้า — กดเพื่อค้นวิดีโอที่เกี่ยวข้อง";
+    return `<div class="flex flex-wrap items-center gap-1" title="${iconTitle}">
+      <span class="text-[10px] text-slate-500">${icon}</span>
       ${kws
         .slice(0, 4)
         .map((k) => `<button type="button" data-act="rel-open" data-kw="${esc(k)}" class="px-1.5 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] text-sky-200">${esc(k)}</button>`)
         .join("")}
+      ${hasTitle ? `<button type="button" data-act="ai-kw" class="px-1.5 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-[10px] text-amber-300 disabled:opacity-50" title="ให้ AI คิดคำค้นหาใหม่จากข้อมูลสินค้า" ${p._aiKwBusy ? "disabled" : ""}>${p._aiKwBusy ? "⏳" : "✨ AI"}</button>` : ""}
+      <button type="button" data-act="rand-vid" class="px-1.5 py-0.5 rounded-md bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-500/30 text-[10px] text-fuchsia-300 disabled:opacity-50" title="สุ่มวิดีโอจากคีย์เวิร์ดให้การ์ดนี้" ${p._randBusy ? "disabled" : ""}>${p._randBusy ? "⏳" : "🎲 สุ่ม"}</button>
     </div>`;
   }
 
@@ -502,6 +530,7 @@
       ${sel("template", E().templates.map((t) => ({ value: t.id, label: t.name })), "Template")}
       <label class="flex items-center gap-1.5 text-[11px] text-slate-300 self-center cursor-pointer"><input type="checkbox" data-def="randomize" ${d.randomize ? "checked" : ""} class="accent-rose-500">🎲 สุ่มเสียง/มุมขายไม่ให้ซ้ำกัน (โปรเจคใหม่)</label>
       <label class="flex items-center gap-1.5 text-[11px] text-slate-300 self-center cursor-pointer"><input type="checkbox" data-def="censorOn" ${d.censorOn ? "checked" : ""} class="accent-rose-500">🀄 เซนเซอร์จีน (โปรเจคใหม่)</label>
+      <label class="flex items-center gap-1.5 text-[11px] text-slate-300 self-center cursor-pointer" title="เมื่อวางลิงก์ Shopee ให้ AI คิดคำค้นหาภาษาจีนที่ตรงกับสินค้าจริง (ต้องใส่ API Key ในตั้งค่า API)"><input type="checkbox" data-def="aiKeywords" ${d.aiKeywords !== false ? "checked" : ""} class="accent-amber-400">🤖 AI คิดคำค้นหา</label>
       <div class="self-center flex items-center gap-1.5 text-[11px] text-slate-300"><span>🔍 ค้นวิดีโอจาก</span>${platToggles()}</div>
       <button type="button" data-def-apply class="ml-auto px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold border border-slate-700 text-slate-200">↧ ใช้กับที่เลือก (${selected().length})</button>
     </div>`;
@@ -520,6 +549,7 @@
       <button type="button" data-bar="delete" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-900/60 border border-rose-500/50 text-rose-300 text-xs font-bold disabled:opacity-50 disabled:hover:bg-slate-800" ${!n ? "disabled" : ""}>🗑️ ลบที่เลือก (${n})</button>
       <button type="button" data-bar="copy" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-sky-500/50 text-sky-300 text-xs font-bold disabled:opacity-50 disabled:hover:bg-slate-800" ${!n ? "disabled" : ""}>📋 คัดลอกลิงก์ที่เลือก (${n})</button>
       <div class="flex-1"></div>
+      <button type="button" data-bar="rand-vid" class="px-3 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:brightness-110 text-xs font-extrabold text-white shadow-lg shadow-fuchsia-500/20 disabled:opacity-50" ${!n && !randVid.running ? "disabled" : ""}>${randVid.running ? `⏳ สุ่มคลิป (${randVid.done}/${randVid.total})` : `🎲 สุ่มวิดีโอ (${n})`}</button>
       <button type="button" data-bar="gen" class="px-3 py-2 rounded-xl bg-gradient-to-r from-orange-500 via-rose-500 to-fuchsia-600 text-xs font-extrabold text-white shadow-lg shadow-rose-500/20 disabled:opacity-60" ${!n ? "disabled" : ""}>${genBusy ? `⏳ กำลังเจน (${state.genActive + state.genQueue.length})` : `✨ เจนบท + เสียง (${n})`}</button>
       <button type="button" data-bar="censor" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-rose-500/40 text-rose-200 text-xs font-bold disabled:opacity-60" ${!czCount ? "disabled" : ""}>${state.censorRunning ? `⏳ เซนเซอร์ (${state.censorQueue.length + 1})` : `🀄 เซนเซอร์ที่เปิดไว้ (${czCount})`}</button>
       ${state.renderRunning
@@ -597,8 +627,64 @@
     p.productDesc = [filtered, highlights].filter(Boolean).join("\n") || cleanCategory || product.title || "";
     p.productImage = product.image || "";
     p.zhKeywords = zhKeywordsOf(product);
+    p.kwSource = product.keyword_source || "rule";
     if (!p.header && cleanCategory) p.header = `${cleanCategory} ใช้งานง่ายสะดวก`;
   }
+
+  async function regenAiKeywordsForProject(p, searchAfter = false) {
+    if (!p || p._aiKwBusy) return;
+    const title = String(p.productName || p.productTitle || "").trim();
+    if (!title) return;
+    p._aiKwBusy = true;
+    refreshCard(p);
+    if (searchAfter && rel.pid === p.id) renderRelated();
+    let nextSearchKw = "";
+    try {
+      const aiKeys = typeof window.getAiApiKeys === "function" ? window.getAiApiKeys() : {};
+      const r = await fetch("/api/ai-keywords", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          description: String(p.productDesc || ""),
+          use_ai: true,
+          ...aiKeys,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+      const kws = Array.isArray(d.zh_keywords) ? d.zh_keywords.filter(Boolean).slice(0, 5) : [];
+      if (kws.length) {
+        p.zhKeywords = kws;
+        p.kwSource = d.keyword_source || "ai";
+        saveSoon();
+        toast(
+          p.kwSource === "ai"
+            ? `🤖 AI คิดคำค้นหาใหม่แล้ว: ${kws.join(" · ")}`
+            : "ใช้คำค้นหาแบบปกติ (ยังไม่ได้ใส่ AI API Key หรือ AI ไม่ตอบ)"
+        );
+        if (searchAfter && rel.pid === p.id) nextSearchKw = kws[0];
+      }
+    } catch (e) {
+      console.warn("AI keyword regen failed:", e);
+      toast("AI คิดคำค้นหาไม่สำเร็จ: " + (e.message || e));
+    } finally {
+      p._aiKwBusy = false;
+      refreshCard(p);
+      if (searchAfter && rel.pid === p.id) renderRelated();
+    }
+    if (nextSearchKw && rel.pid === p.id) searchRelated(nextSearchKw);
+  }
+
+  window.addEventListener("studio:ai-config-changed", (ev) => {
+    const enabled = typeof window.getAiKeywordEnabled === "function"
+      ? window.getAiKeywordEnabled()
+      : ev?.detail?.aiKeywordEnabled;
+    if (typeof enabled === "boolean" && typeof state !== "undefined" && state.defaults && state.defaults.aiKeywords !== enabled) {
+      state.defaults.aiKeywords = enabled;
+      if (typeof renderDefaultsBar === "function") renderDefaultsBar();
+    }
+  });
 
   // Chinese search keywords from the Shopee product (same list page 1 searches with)
   function zhKeywordsOf(product) {
@@ -635,10 +721,15 @@
     delete p.err.shopee;
     refreshSoon(p);
     try {
+      const aiKeys = typeof window.getAiApiKeys === "function" ? window.getAiApiKeys() : {};
       const r = await fetch("/api/studio/shopee-info", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({
+          url,
+          use_ai_keywords: state.defaults.aiKeywords !== false,
+          ...aiKeys,
+        }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
@@ -1650,6 +1741,7 @@
     state.renderQueue = state.renderQueue.filter((pid) => !ids.has(pid));
     state.genQueue = state.genQueue.filter((q) => !ids.has(q.pid));
     state.censorQueue = state.censorQueue.filter((pid) => !ids.has(pid));
+    if (Array.isArray(randVid.targetPids)) randVid.targetPids = randVid.targetPids.filter((pid) => !ids.has(pid));
     renderAll();
     saveNow();
   }
@@ -1674,7 +1766,8 @@
           $("batchAddLinks").value = "";
           $("batchAddModal").classList.remove("hidden");
           setTimeout(() => $("batchAddLinks").focus(), 50);
-        } else if (a === "gen") genSelected();
+        } else if (a === "rand-vid") openRandVidModal(null);
+        else if (a === "gen") genSelected();
         else if (a === "censor") censorSelected();
         else if (a === "render") renderSelected();
         else if (a === "delete") deleteSelected();
@@ -1730,6 +1823,12 @@
           break;
         case "rel-open":
           openRelated(p, actEl.dataset.kw || "");
+          break;
+        case "ai-kw":
+          regenAiKeywordsForProject(p, false);
+          break;
+        case "rand-vid":
+          openRandVidModal([p.id]);
           break;
         case "clip-links":
           addClipLinks(p);
@@ -1818,6 +1917,9 @@
       if (t.dataset.def) {
         const k = t.dataset.def;
         state.defaults[k] = t.type === "checkbox" ? t.checked : k === "duration" ? Number(t.value) : t.value;
+        if (k === "aiKeywords" && typeof window.setAiKeywordEnabled === "function") {
+          window.setAiKeywordEnabled(Boolean(t.checked));
+        }
         saveSoon();
         return;
       }
@@ -2118,6 +2220,7 @@
 
   async function openRelated(p, kw) {
     rel.pid = p.id;
+    rel._proj = p;
     rel.items = [];
     rel.notice = "";
     rel.play = null;
@@ -2135,9 +2238,34 @@
       rel.kw = "";
       renderRelated();
       try {
-        const r = await fetch(`/api/prepare-search?q=${enc(name.slice(0, 120))}`);
-        const d = await r.json();
-        kws = Array.isArray(d.zh_keywords) ? d.zh_keywords.filter(Boolean).slice(0, 5) : [];
+        const aiOn = state.defaults.aiKeywords !== false;
+        const aiKeys = typeof window.getAiApiKeys === "function" ? window.getAiApiKeys() : {};
+        const titleForAi = String(p.productName || p.productTitle || name || "").trim();
+        if (aiOn && titleForAi) {
+          try {
+            const ra = await fetch("/api/ai-keywords", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                title: titleForAi,
+                description: String(p.productDesc || ""),
+                use_ai: true,
+                ...aiKeys,
+              }),
+            });
+            const da = await ra.json().catch(() => ({}));
+            if (ra.ok && Array.isArray(da.zh_keywords) && da.zh_keywords.length) {
+              kws = da.zh_keywords.filter(Boolean).slice(0, 5);
+              if (kws.length) p.kwSource = da.keyword_source || "ai";
+            }
+          } catch (_) {}
+        }
+        if (!kws.length) {
+          const r = await fetch(`/api/prepare-search?q=${enc(name.slice(0, 120))}`);
+          const d = await r.json();
+          kws = Array.isArray(d.zh_keywords) ? d.zh_keywords.filter(Boolean).slice(0, 5) : [];
+          if (kws.length) p.kwSource = "rule";
+        }
         if (kws.length) {
           p.zhKeywords = kws;
           refreshCard(p);
@@ -2331,6 +2459,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
         ${kws.map((k) => `<button type="button" data-rel="kw" data-kw="${esc(k)}" class="px-2 py-1 rounded-lg border text-[11px] font-semibold ${k === rel.kw ? "bg-orange-500 border-orange-400 text-white" : "bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800"}">${esc(k)}</button>`).join("")}
+        <button type="button" data-rel="ai-kw" class="px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/30 text-[11px] font-semibold text-amber-300 disabled:opacity-50" title="ให้ AI คิดคีย์เวิร์ดภาษาจีนใหม่จากข้อมูลสินค้า" ${rel._proj && rel._proj.id === rel.pid && rel._proj._aiKwBusy ? "disabled" : ""}>${rel._proj && rel._proj.id === rel.pid && rel._proj._aiKwBusy ? "⏳ AI กำลังคิด..." : "✨ AI คิดคำค้นใหม่"}</button>
         <input id="batchRelInput" value="${esc(rel.kw)}" placeholder="พิมพ์คีย์เวิร์ด (จีน/ไทย) แล้วกด Enter" class="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
         <button type="button" data-rel="search" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white">ค้นหา</button>
         <span class="text-[11px] text-slate-400 ml-1">จาก</span>${platToggles()}
@@ -2416,6 +2545,7 @@
     if (a === "close") closeRelated();
     else if (a === "kw") searchRelated(b.dataset.kw);
     else if (a === "search") searchRelated($("batchRelInput")?.value);
+    else if (a === "ai-kw" && rel._proj && rel._proj.id === rel.pid) regenAiKeywordsForProject(rel._proj, true);
     else if (a === "add") relAdd(rel.items[Number(b.dataset.idx)]);
     else if (a === "play") {
       rel.play = rel.items[Number(b.dataset.idx)] || null;
@@ -2431,6 +2561,10 @@
     if (b) toggleSearchPlat(b.dataset.searchPlat);
   });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && randVid.open) {
+      closeRandVidModal();
+      return;
+    }
     if (e.key === "Escape" && rel.pid) {
       if (rel.play) {
         rel.play = null;
@@ -2438,6 +2572,586 @@
       } else closeRelated();
     }
   });
+
+  // ------------------------------------------------------------------ random videos from keywords
+  const RV_PLAT_META = {
+    douyin: { icon: "🎵", label: "Douyin", sub: "คลิปสั้น 抖音", onCls: "border-rose-400 bg-rose-500/15 text-white shadow-md shadow-rose-500/15", chipCls: "text-rose-300" },
+    bilibili: { icon: "📺", label: "Bilibili", sub: "รีวิว/แกะกล่อง B站", onCls: "border-sky-400 bg-sky-500/15 text-white shadow-md shadow-sky-500/15", chipCls: "text-sky-300" },
+    xhs: { icon: "📕", label: "RedNote", sub: "รีวิวสินค้า 小红书", onCls: "border-red-400 bg-red-500/15 text-white shadow-md shadow-red-500/15", chipCls: "text-red-300" },
+  };
+
+  function randVidTargets() {
+    if (Array.isArray(randVid.targetPids)) {
+      return randVid.targetPids.map(byId).filter(Boolean);
+    }
+    return selected();
+  }
+
+  function randVidModal() {
+    let m = $("batchRandVidModal");
+    if (m) return m;
+    m = document.createElement("div");
+    m.id = "batchRandVidModal";
+    m.className = "hidden fixed inset-0 z-[75] bg-black/75 backdrop-blur-md flex items-center justify-center p-4";
+    m.innerHTML = `<div id="batchRandVidBox" data-rv-box class="rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-fuchsia-500/35 shadow-2xl shadow-fuchsia-950/60 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"></div>`;
+    document.body.appendChild(m);
+    m.addEventListener("click", onRandVidClick);
+    m.addEventListener("input", onRandVidInput);
+    m.addEventListener("change", onRandVidInput);
+    return m;
+  }
+
+  function openRandVidModal(targetPids = null) {
+    if (!randVid.running) {
+      randVid.targetPids = Array.isArray(targetPids) ? targetPids.slice() : null;
+      const targets = randVidTargets();
+      if (!targets.length) {
+        toast("กรุณาเลือกการ์ดสินค้าอย่างน้อย 1 รายการก่อน");
+        return;
+      }
+      randVid.count = Math.max(1, Math.min(20, Number(state.defaults.randVidCount) || 3));
+      randVid.mode = ["append", "fill", "replace"].includes(state.defaults.randVidMode)
+        ? state.defaults.randVidMode
+        : "append";
+      const savedPlats = Array.isArray(state.defaults.randVidPlatforms)
+        ? state.defaults.randVidPlatforms.filter((id) => PLATS.some((p) => p.id === id))
+        : [];
+      randVid.plats = savedPlats.length ? savedPlats : searchPlats();
+      randVid.logs = [];
+      randVid.notice = "";
+      randVid.done = 0;
+      randVid.total = 0;
+      randVid.addedClips = 0;
+      randVid.okCards = 0;
+      randVid.skippedCards = 0;
+    }
+    randVid.open = true;
+    randVidModal().classList.remove("hidden");
+    renderRandVidModal();
+  }
+
+  function closeRandVidModal() {
+    const m = $("batchRandVidModal");
+    if (m) m.classList.add("hidden");
+    randVid.open = false;
+  }
+
+  function renderRandVidModal() {
+    const box = $("batchRandVidBox");
+    if (!box) return;
+    const prevLog = $("batchRvLog");
+    const prevScroll = prevLog ? prevLog.scrollTop : 0;
+    const targets = randVidTargets();
+    const withKw = targets.filter((p) => Array.isArray(p.zhKeywords) && p.zhKeywords.length > 0).length;
+    const withTitle = targets.filter((p) => Boolean(p.productName || p.productTitle)).length;
+    const estTotal = randVid.count * targets.length;
+    const pct = randVid.total ? Math.min(100, Math.round((randVid.done / randVid.total) * 100)) : 0;
+    const singleCard = Array.isArray(randVid.targetPids) && targets.length === 1 ? targets[0] : null;
+    const subtitle = singleCard
+      ? `#${num2(idxOf(singleCard) + 1)} ${esc((singleCard.productName || singleCard.productTitle || "การ์ดสินค้า").slice(0, 44))}`
+      : `เลือกอยู่ ${targets.length} สินค้า · มีคีย์เวิร์ดแล้ว ${withKw}/${targets.length}${withKw < targets.length && withTitle > withKw ? " (ที่เหลือจะคิดให้อัตโนมัติ)" : ""}`;
+
+    const presets = [1, 2, 3, 4, 5, 6];
+    const modes = [
+      ["append", `➕ เพิ่มใหม่ +${randVid.count} คลิป`, "เพิ่มคลิปสุ่มต่อท้ายคลิปเดิมที่มีอยู่"],
+      ["fill", `🎯 เติมให้ครบ ${randVid.count} คลิป`, "สุ่มเพิ่มเฉพาะการ์ดที่มีคลิปน้อยกว่าที่กำหนด"],
+      ["replace", `🔄 แทนที่คลิปเดิม`, "ล้างคลิปเดิมในการ์ดแล้วใส่คลิปสุ่มชุดใหม่"],
+    ];
+
+    const logStatusCls = {
+      wait: "bg-slate-800 text-slate-400 border-slate-700",
+      busy: "bg-sky-500/20 text-sky-300 border-sky-500/40",
+      done: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
+      skip: "bg-amber-500/15 text-amber-300 border-amber-500/40",
+    };
+
+    box.innerHTML = `
+      <div class="bg-gradient-to-r from-violet-600/20 via-fuchsia-600/15 to-pink-600/20 border-b border-slate-800 px-5 py-4 flex items-center gap-3 shrink-0">
+        <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-pink-500 flex items-center justify-center text-lg shadow-lg shadow-fuchsia-500/25 shrink-0">🎲</div>
+        <div class="min-w-0 flex-1">
+          <div class="text-sm font-extrabold text-white tracking-tight">สุ่มวิดีโอจากคีย์เวิร์ด</div>
+          <div class="text-[11px] text-slate-300 truncate">${subtitle}</div>
+        </div>
+        <button type="button" data-rv="close" class="w-8 h-8 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white text-lg leading-none flex items-center justify-center transition shrink-0" title="ปิด">×</button>
+      </div>
+
+      <div class="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+        <div class="space-y-4 ${randVid.running ? "opacity-55 pointer-events-none select-none" : ""}">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label for="batchRvCount" class="text-xs font-bold text-slate-200">🎞️ จำนวนวิดีโอต่อสินค้า</label>
+              <span data-rv-est class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 text-fuchsia-200">รวมสูงสุด ~${estTotal} คลิป (${targets.length} สินค้า)</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex items-center rounded-xl bg-slate-950 border border-slate-700 p-1">
+                <button type="button" data-rv="dec" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-base transition">−</button>
+                <input id="batchRvCount" type="number" min="1" max="20" value="${randVid.count}" class="w-14 text-center bg-transparent text-sm font-extrabold text-white focus:outline-none">
+                <button type="button" data-rv="inc" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-base transition">+</button>
+              </div>
+              <span class="text-xs text-slate-400 mr-1">คลิป / สินค้า</span>
+              <div class="flex flex-wrap items-center gap-1 ml-auto">
+                ${presets
+                  .map(
+                    (k) => `<button type="button" data-rv="preset" data-val="${k}" class="px-2.5 py-1 rounded-lg border text-xs font-bold transition ${
+                      randVid.count === k
+                        ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 border-fuchsia-400 text-white shadow-md shadow-fuchsia-500/20"
+                        : "bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800"
+                    }">${k}</button>`
+                  )
+                  .join("")}
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-bold text-slate-200">🌐 เลือกแพลตฟอร์มที่จะสุ่ม</div>
+            <div class="grid grid-cols-3 gap-2.5">
+              ${PLATS.map((pl) => {
+                const meta = RV_PLAT_META[pl.id] || { icon: "🎬", label: pl.label, sub: "", onCls: pl.on, chipCls: "text-white" };
+                const active = randVid.plats.includes(pl.id);
+                return `<button type="button" data-rv="plat" data-plat="${pl.id}" class="rounded-2xl border p-2.5 text-left transition flex flex-col gap-1 ${
+                  active ? meta.onCls : "bg-slate-950/80 border-slate-800 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                }">
+                  <div class="flex items-center justify-between">
+                    <span class="text-base">${meta.icon}</span>
+                    <span class="text-[10px] font-bold ${active ? meta.chipCls : "text-slate-500"}">${active ? "✓ เลือกอยู่" : "แตะเพื่อเลือก"}</span>
+                  </div>
+                  <div class="text-xs font-extrabold">${meta.label}</div>
+                  <div class="text-[10px] opacity-75 truncate">${meta.sub}</div>
+                </button>`;
+              }).join("")}
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-bold text-slate-200">⚙️ โหมดการเพิ่มคลิป</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              ${modes
+                .map(
+                  ([mId, mLabel, mTip]) => `<button type="button" data-rv="mode" data-mode="${mId}" title="${mTip}" class="px-2.5 py-2 rounded-xl border text-[11px] font-bold text-center transition ${
+                    randVid.mode === mId
+                      ? "bg-fuchsia-500/20 border-fuchsia-400 text-white shadow-sm shadow-fuchsia-500/20"
+                      : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                  }">${mLabel}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+        </div>
+
+        ${
+          randVid.running || randVid.logs.length
+            ? `<div class="rounded-2xl bg-slate-950/90 border border-slate-800 p-3 space-y-2.5">
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="font-bold text-fuchsia-300">${randVid.running ? `⏳ กำลังสุ่มวิดีโอ ${randVid.done}/${randVid.total} สินค้า` : `✅ สุ่มเสร็จสิ้น (${randVid.done}/${randVid.total})`}</span>
+                    <span class="font-mono font-bold text-white">${pct}%</span>
+                  </div>
+                  <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div class="h-full bg-gradient-to-r from-violet-500 via-fuchsia-500 to-pink-500 transition-all duration-300" style="width:${pct}%"></div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+                  <div class="px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold text-center">✓ สำเร็จ ${randVid.okCards}</div>
+                  <div class="px-2 py-1 rounded-lg bg-fuchsia-500/10 border border-fuchsia-500/30 text-fuchsia-200 font-bold text-center">🎞️ เพิ่มแล้ว ${randVid.addedClips} คลิป</div>
+                  <div class="px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 font-bold text-center">⏭ ข้าม/ไม่พบ ${randVid.skippedCards}</div>
+                </div>
+                ${randVid.notice ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">⚠️ ${esc(randVid.notice)}</div>` : ""}
+                <div id="batchRvLog" class="max-h-40 overflow-y-auto space-y-1 pr-1">
+                  ${randVid.logs
+                    .map(
+                      (l) => `<div class="flex items-center gap-2 text-[11px] px-2 py-1 rounded-lg bg-slate-900/80 border border-slate-800/80">
+                        <span class="font-mono text-slate-500 shrink-0">#${esc(l.num)}</span>
+                        <span class="flex-1 min-w-0 truncate text-slate-200" title="${esc(l.name)}">${esc(l.name)}</span>
+                        ${l.kw ? `<span class="text-[10px] text-sky-300 shrink-0 max-w-[90px] truncate">${esc(l.kw)}</span>` : ""}
+                        <span class="px-1.5 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${logStatusCls[l.status] || logStatusCls.wait}">${esc(l.msg)}</span>
+                      </div>`
+                    )
+                    .join("")}
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+
+      <div class="px-5 py-3.5 bg-slate-950/90 border-t border-slate-800 flex items-center justify-end gap-2 shrink-0">
+        ${
+          randVid.running
+            ? `<button type="button" data-rv="close" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition">ย่อไว้ทำต่อเบื้องหลัง</button>
+               <button type="button" data-rv="stop" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-extrabold text-white transition" ${randVid.stop ? "disabled" : ""}>${randVid.stop ? "⏳ กำลังหยุด…" : "⏹ หยุดสุ่ม"}</button>`
+            : `<button type="button" data-rv="close" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 transition">ปิด</button>
+               <button type="button" data-rv="start" class="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:brightness-110 text-xs font-extrabold text-white shadow-lg shadow-fuchsia-500/25 transition">${randVid.logs.length ? "🎲 สุ่มใหม่อีกครั้ง" : `🎲 เริ่มสุ่มวิดีโอ (${targets.length} สินค้า)`}</button>`
+        }
+      </div>`;
+
+    const freshLog = $("batchRvLog");
+    if (freshLog && prevScroll) freshLog.scrollTop = prevScroll;
+  }
+
+  function onRandVidInput(e) {
+    const inp = e.target.closest("#batchRvCount");
+    if (!inp || randVid.running) return;
+    const raw = parseInt(inp.value, 10);
+    if (e.type === "change") {
+      const clamped = Math.max(1, Math.min(20, Number.isFinite(raw) ? raw : 3));
+      randVid.count = clamped;
+      renderRandVidModal();
+      return;
+    }
+    if (!Number.isFinite(raw)) return;
+    const clamped = Math.max(1, Math.min(20, raw));
+    randVid.count = clamped;
+    const estEl = $("batchRandVidBox")?.querySelector("[data-rv-est]");
+    if (estEl) {
+      const n = randVidTargets().length;
+      estEl.textContent = `รวมสูงสุด ~${clamped * n} คลิป (${n} สินค้า)`;
+    }
+    $("batchRandVidBox")?.querySelectorAll('[data-rv="preset"]').forEach((btn) => {
+      const on = Number(btn.dataset.val) === clamped;
+      btn.className = `px-2.5 py-1 rounded-lg border text-xs font-bold transition ${
+        on
+          ? "bg-gradient-to-r from-violet-600 to-fuchsia-600 border-fuchsia-400 text-white shadow-md shadow-fuchsia-500/20"
+          : "bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800"
+      }`;
+    });
+    const appendBtn = $("batchRandVidBox")?.querySelector('[data-rv="mode"][data-mode="append"]');
+    if (appendBtn) appendBtn.textContent = `➕ เพิ่มใหม่ +${clamped} คลิป`;
+    const fillBtn = $("batchRandVidBox")?.querySelector('[data-rv="mode"][data-mode="fill"]');
+    if (fillBtn) fillBtn.textContent = `🎯 เติมให้ครบ ${clamped} คลิป`;
+  }
+
+  function onRandVidClick(e) {
+    if (!e.target.closest("[data-rv-box]")) {
+      closeRandVidModal();
+      return;
+    }
+    const b = e.target.closest("[data-rv]");
+    if (!b) return;
+    const a = b.dataset.rv;
+    if (a === "close") {
+      closeRandVidModal();
+      return;
+    }
+    if (a === "stop") {
+      randVid.stop = true;
+      renderRandVidModal();
+      return;
+    }
+    if (randVid.running) return;
+    if (a === "dec") {
+      randVid.count = Math.max(1, randVid.count - 1);
+      renderRandVidModal();
+    } else if (a === "inc") {
+      randVid.count = Math.min(20, randVid.count + 1);
+      renderRandVidModal();
+    } else if (a === "preset") {
+      randVid.count = Math.max(1, Math.min(20, Number(b.dataset.val) || 3));
+      renderRandVidModal();
+    } else if (a === "plat") {
+      const id = b.dataset.plat;
+      if (!PLATS.some((pl) => pl.id === id)) return;
+      const cur = randVid.plats;
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+      if (!next.length) {
+        toast("ต้องเลือกอย่างน้อย 1 แพลตฟอร์ม");
+        return;
+      }
+      randVid.plats = PLATS.map((pl) => pl.id).filter((x) => next.includes(x));
+      renderRandVidModal();
+    } else if (a === "mode") {
+      const m = b.dataset.mode;
+      if (["append", "fill", "replace"].includes(m)) {
+        randVid.mode = m;
+        renderRandVidModal();
+      }
+    } else if (a === "start") {
+      startRandVidRun();
+    }
+  }
+
+  function shuffleArr(arr) {
+    const out = arr.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+
+  function pickBalancedRandom(poolByPlat, need, existingKeys, usedGlobalKeys) {
+    if (need <= 0) return [];
+    const pools = {};
+    for (const [platId, list] of Object.entries(poolByPlat)) {
+      const seen = new Set();
+      const fresh = [];
+      const used = [];
+      for (const it of list || []) {
+        if (!it || !it.platform || !it.id) continue;
+        const key = `${it.platform}:${it.id}`;
+        if (seen.has(key) || (existingKeys && existingKeys.has(key))) continue;
+        seen.add(key);
+        if (usedGlobalKeys && usedGlobalKeys.has(key)) used.push(it);
+        else fresh.push(it);
+      }
+      const combined = [...shuffleArr(fresh), ...shuffleArr(used)];
+      if (combined.length) pools[platId] = combined;
+    }
+
+    const picked = [];
+    const pickedKeys = new Set();
+    const platOrder = shuffleArr(Object.keys(pools));
+    while (picked.length < need && platOrder.length) {
+      let progressed = false;
+      for (const platId of platOrder) {
+        if (picked.length >= need) break;
+        const q = pools[platId];
+        while (q && q.length) {
+          const cand = q.shift();
+          const key = `${cand.platform}:${cand.id}`;
+          if (pickedKeys.has(key)) continue;
+          pickedKeys.add(key);
+          picked.push(cand);
+          progressed = true;
+          break;
+        }
+      }
+      if (!progressed) break;
+    }
+    return picked;
+  }
+
+  async function ensureProjectKeywords(p) {
+    const existing = Array.isArray(p.zhKeywords) ? p.zhKeywords.filter(Boolean) : [];
+    if (existing.length) return existing.slice(0, 4);
+    const title = String(p.productName || p.productTitle || "").trim();
+    if (!title) return [];
+    if (state.defaults.aiKeywords !== false) {
+      try {
+        const aiKeys = typeof window.getAiApiKeys === "function" ? window.getAiApiKeys() : {};
+        const ra = await fetch("/api/ai-keywords", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            description: String(p.productDesc || ""),
+            use_ai: true,
+            ...aiKeys,
+          }),
+        });
+        const da = await ra.json().catch(() => ({}));
+        if (ra.ok && Array.isArray(da.zh_keywords) && da.zh_keywords.length) {
+          const kws = da.zh_keywords.filter(Boolean).slice(0, 5);
+          if (kws.length) {
+            p.zhKeywords = kws;
+            p.kwSource = da.keyword_source || "ai";
+            refreshSoon(p);
+            saveSoon();
+            return kws.slice(0, 4);
+          }
+        }
+      } catch (_) {}
+    }
+    try {
+      const r = await fetch(`/api/prepare-search?q=${enc(title.slice(0, 120))}`);
+      const d = await r.json().catch(() => ({}));
+      const kws = Array.isArray(d.zh_keywords) ? d.zh_keywords.filter(Boolean).slice(0, 5) : [];
+      if (kws.length) {
+        p.zhKeywords = kws;
+        p.kwSource = "rule";
+        refreshSoon(p);
+        saveSoon();
+        return kws.slice(0, 4);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  async function startRandVidRun() {
+    if (randVid.running) return;
+    randVid.count = Math.max(1, Math.min(20, Number(randVid.count) || 3));
+    if (!randVid.plats.length) randVid.plats = searchPlats();
+
+    state.defaults.randVidCount = randVid.count;
+    state.defaults.randVidMode = randVid.mode;
+    state.defaults.randVidPlatforms = [...randVid.plats];
+    saveSoon();
+
+    const targets = randVidTargets();
+    if (!targets.length) {
+      toast("กรุณาเลือกการ์ดสินค้าอย่างน้อย 1 รายการก่อน");
+      return;
+    }
+
+    randVid.running = true;
+    randVid.stop = false;
+    randVid.done = 0;
+    randVid.total = targets.length;
+    randVid.addedClips = 0;
+    randVid.okCards = 0;
+    randVid.skippedCards = 0;
+    randVid.notice = "";
+    randVid.logs = targets.map((p) => ({
+      pid: p.id,
+      num: num2(idxOf(p) + 1),
+      name: p.productName || p.productTitle || p.header || "สินค้า",
+      kw: (p.zhKeywords && p.zhKeywords[0]) || "",
+      status: "wait",
+      msg: "รอคิว",
+    }));
+
+    const logById = new Map(randVid.logs.map((l) => [l.pid, l]));
+    const plats = [...randVid.plats];
+    const count = randVid.count;
+    const mode = randVid.mode;
+    const searchCache = new Map();
+    const usedGlobalKeys = new Set();
+    let xhsPaused = false;
+
+    renderActionBar();
+    renderRandVidModal();
+
+    async function fetchPlatKw(platId, kw) {
+      const ck = `${platId}::${kw}`;
+      if (searchCache.has(ck)) return searchCache.get(ck);
+      if (platId === "xhs" && xhsPaused) return [];
+      try {
+        const qs = `q=${enc(kw)}&platform=${enc(platId)}&single=true&limit=30`;
+        const r = await fetch(`/api/search?${qs}`);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return [];
+        const items = Array.isArray(d.items) ? d.items : [];
+        if (platId === "xhs" && d.xhs_notice) {
+          randVid.notice = d.xhs_notice;
+          if (!items.length && /พักก่อน|Cookie/i.test(d.xhs_notice)) {
+            xhsPaused = true;
+          }
+        }
+        searchCache.set(ck, items);
+        return items;
+      } catch (_) {
+        return [];
+      }
+    }
+
+    await runLimited(targets, plats.includes("xhs") ? 1 : 2, async (p) => {
+      const entry = logById.get(p.id) || { status: "wait", msg: "" };
+      if (randVid.stop) {
+        entry.status = "skip";
+        entry.msg = "หยุดแล้ว";
+        randVid.skippedCards++;
+        randVid.done++;
+        renderActionBar();
+        renderRandVidModal();
+        return;
+      }
+
+      const need = mode === "fill" ? Math.max(0, count - (p.clips || []).length) : count;
+      if (need <= 0) {
+        entry.status = "skip";
+        entry.msg = `มีครบ ${(p.clips || []).length} คลิปแล้ว`;
+        randVid.skippedCards++;
+        randVid.done++;
+        renderActionBar();
+        renderRandVidModal();
+        return;
+      }
+
+      p._randBusy = true;
+      entry.status = "busy";
+      entry.msg = "กำลังเตรียมคำค้น…";
+      refreshSoon(p);
+      renderRandVidModal();
+
+      try {
+        const kws = await ensureProjectKeywords(p);
+        if (!kws.length) {
+          entry.status = "skip";
+          entry.msg = "ไม่มีคีย์เวิร์ด";
+          randVid.skippedCards++;
+          return;
+        }
+
+        const existingKeys = mode === "replace" ? new Set() : new Set((p.clips || []).map((c) => c.key));
+        const poolByPlat = Object.fromEntries(plats.map((pl) => [pl, []]));
+        const eligibleSeen = new Set();
+
+        for (let ki = 0; ki < Math.min(3, kws.length); ki++) {
+          if (randVid.stop) break;
+          const kw = kws[ki];
+          entry.kw = kw;
+          entry.msg = `ค้นหา "${kw}"…`;
+          renderRandVidModal();
+
+          const resPerPlat = await Promise.all(plats.map((pl) => fetchPlatKw(pl, kw)));
+          plats.forEach((pl, i) => {
+            const list = resPerPlat[i] || [];
+            list.forEach((it) => {
+              if (!it || !it.platform || !it.id) return;
+              poolByPlat[pl].push(it);
+              const key = `${it.platform}:${it.id}`;
+              if (!existingKeys.has(key)) eligibleSeen.add(key);
+            });
+          });
+          if (eligibleSeen.size >= need) break;
+        }
+
+        const picked = pickBalancedRandom(poolByPlat, need, existingKeys, usedGlobalKeys);
+        if (picked.length > 0) {
+          if (mode === "replace") {
+            p.clips = [];
+            p.cutSegments = null;
+            if (p.st.render === "done") p.st.render = "idle";
+          }
+          let added = 0;
+          for (const it of picked) {
+            const c = clipFromItem(it);
+            if (addClipToProject(p, c)) {
+              prefetchClip(c);
+              usedGlobalKeys.add(c.key);
+              added++;
+            }
+          }
+          if (added > 0) {
+            randVid.okCards++;
+            randVid.addedClips += added;
+            entry.status = "done";
+            entry.msg = `+${added} คลิป`;
+          } else {
+            randVid.skippedCards++;
+            entry.status = "skip";
+            entry.msg = "ไม่พบคลิปใหม่";
+          }
+        } else {
+          randVid.skippedCards++;
+          entry.status = "skip";
+          entry.msg = "ไม่พบคลิปใหม่";
+        }
+      } catch (err) {
+        randVid.skippedCards++;
+        entry.status = "skip";
+        entry.msg = "ค้นไม่สำเร็จ";
+        console.warn("randVid card failed:", err);
+      } finally {
+        p._randBusy = false;
+        randVid.done++;
+        refreshSoon(p);
+        saveSoon();
+        renderActionBar();
+        renderRandVidModal();
+      }
+
+      if (plats.includes("xhs") && !xhsPaused && !randVid.stop) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    });
+
+    randVid.running = false;
+    renderActionBar();
+    renderRandVidModal();
+    toast(`🎲 สุ่มวิดีโอเสร็จแล้ว: เพิ่ม ${randVid.addedClips} คลิป ให้ ${randVid.okCards}/${randVid.total} สินค้า`, false, 4500);
+  }
 
   // ------------------------------------------------------------------ image zoom
   // Click any <img data-zoom="url"> to see it large; click anywhere or Esc to close.
