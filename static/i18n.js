@@ -6,19 +6,80 @@
     '🔍 หน้าที่ 1: ค้นหาและโหลดคลิป': '🔍 Page 1: Search & Download',
     '🎬 หน้าที่ 2: สตูดิโอตัดต่อ AI': '🎬 Page 2: AI Video Studio',
     '🔑 API Google AI': '🔑 Google AI API',
+    'ค้นหาวิดีโอ': 'Search Videos',
+    'คำค้นยอดฮิต:': 'Trending:',
+    '🐱 แมว (Cat)': '🐱 Cat',
+    '🍜 อาหาร (Food)': '🍜 Food',
+    '💃 เต้น (Dance)': '💃 Dance',
+    '😂 ตลก (Funny)': '😂 Funny',
+    '🍳 หม้อทอดไร้น้ำมัน': '🍳 Air Fryer',
+    'โหมดที่ 2': 'Mode 2',
+    'วางลิงก์สินค้า Shopee ค้นหาวิดีโอ': 'Paste Shopee Product Link to Find Videos',
+    'รายละเอียดสินค้าจาก Shopee': 'Shopee Product Details',
+    'ปิด ✕': 'Close ✕',
+    'ทั้งหมด (All)': 'All Sources',
+    'มาจาก: Douyin (抖音)': 'From: Douyin (抖音)',
+    'มาจาก: Bilibili (哔哩哔哩)': 'From: Bilibili (哔哩哔哩)',
+    'กำลังค้นหาวิดีโอจาก Douyin และ Bilibili...': 'Searching Douyin and Bilibili...',
+    'ระบบกำลังดึงข้อมูลปกคลิปและลิงก์ดาวน์โหลดแบบไม่มีลายน้ำ': 'Fetching thumbnails and watermark-free download links',
+    'พร้อมค้นหาและดาวน์โหลดวิดีโอ': 'Ready to search and download videos',
+    '⬇ โหลดวิดีโอเพิ่ม (+100 คลิป)': '⬇ Load More (+100 Clips)',
+    'STUDIO AI • หน้าที่ 2': 'STUDIO AI • PAGE 2',
+    '🎬 สตูดิโอทำคลิปรีวิวสินค้า AI (ตัดยำสลับฉาก + พากย์เสียง + ซับไตเติ้ล)': '🎬 AI Product Review Video Studio (Auto-Cut + Voiceover + Subtitles)',
+    '🔍 + เลือกคลิปเพิ่มจากหน้าค้นหา': '🔍 + Add Clips from Search',
+    '🔑 จัดเก็บ API Google AI': '🔑 Manage Google AI Keys',
+    'คลิปวิดีโอต้นฉบับ & ระบบตัดยำสลับฉากแบบสุ่ม': 'Source Clips & Random Cut Sequencer',
+    'ส่งมาจากหน้าหาคลิป หรือ อัปโหลดจากเครื่อง PC (ระบบปิดเสียงต้นฉบับให้อัตโนมัติ)': 'Sent from Search or uploaded from PC (original audio is muted automatically)',
+    '💻 อัปโหลดคลิปจากเครื่อง PC': '💻 Upload Clips from PC',
+    'เลือกได้หลายไฟล์ (.MP4, .MOV, .WEBM)': 'Multiple files supported (.MP4, .MOV, .WEBM)',
+    '🔍 เลือกส่งคลิปจากหน้าค้นหา (หน้าที่ 1)': '🔍 Send Clips from Search (Page 1)',
+    'ล้างคิวคลิปทั้งหมด': 'Clear All Clips',
+    'ความยาวต่อจังหวะตัดหั่น (Cut Pace):': 'Cut Pace Duration:',
+    '⚡ เร็วมาก (ตัดสลับทุก ~1.5 วินาที)': '⚡ Ultra Fast (~1.5s per cut)',
+    '🔥 กระชับหยุดนิ้ว (ตัดสลับทุก ~2.0 วินาที • แนะนำ)': '🔥 Snappy Hook (~2.0s per cut · Recommended)',
+    '🎬 สมดุลกำลังดี (ตัดสลับทุก ~2.8 วินาที)': '🎬 Balanced (~2.8s per cut)',
+    '✨ เน้นโชว์รายละเอียดสินค้า (~3.5 วินาที)': '✨ Product Detail Focus (~3.5s per cut)',
+    'เอฟเฟกต์รอยต่อฉาก (Transition):': 'Scene Transition:',
+    '🎲 สุ่มเอฟเฟกต์อัตโนมัติทุกฉาก': '🎲 Randomize Every Cut',
+    '🔍 Cross Zoom (ซูมซ้อนนุ่มนวล)': '🔍 Cross Zoom (Smooth)',
+    '💨 Whip Slide (ปัดสไลด์เร็ว)': '💨 Whip Slide (Fast)',
+    '⚡ Flash Pop (แฟลชเด้งป๊อป)': '⚡ Flash Pop',
+    '✂️ Hard Cut (ตัดฉับไวไร้เอฟเฟกต์)': '✂️ Hard Cut',
+    '🔀 สุ่มสลับตำแหน่งคลิปใหม่': '🔀 Shuffle Clip Order',
     'ลิงก์สินค้า Shopee & ให้ Google AI คิดบท + พากย์เสียง + ซับไตเติ้ล': 'Shopee Product Link & Google AI Script + Voice + Subtitles',
+    'หากค้นหาด้วยลิงก์ Shopee ในหน้า 1 ไว้แล้ว ระบบจะดึงข้อมูลมาให้อัตโนมัติ หรือวางลิงก์ใหม่ด้านล่างได้เลย': 'Auto-synced if searched on Page 1, or paste a new Shopee link below.',
     '✓ ซิงค์จากหน้า 1 แล้ว': '✓ Synced from Page 1',
     '📥 ดึงชื่อ & รายละเอียดสินค้า': '📥 Fetch Product Title & Details',
     'ชื่อสินค้า (ส่งให้ Google AI):': 'Product Name (for Google AI):',
     'รายละเอียดสินค้า / จุดเด่น (ส่งให้ Google AI คิดบทขายของ):': 'Product Details / Highlights (for AI Script):',
     'ความยาวคลิปเป้าหมาย:': 'Target Clip Duration:',
+    '15 วินาที (สั้นกระชับ)': '15s (Short)',
+    '20 วินาที (กำลังฮิต TikTok)': '20s (TikTok Sweet Spot)',
+    '30 วินาที (รีวิวครบถ้วน)': '30s (Full Review)',
+    '45 วินาที (เจาะลึกละเอียด)': '45s (In-Depth)',
+    '60 วินาที (1 นาทีเต็ม)': '60s (1 Minute)',
     'สไตล์บทพากย์ AI:': 'AI Narration Style:',
+    '🎙️ Podcast + อารมณ์โฆษณา (แนะนำ • พูดเร็ว ชวนคุยป้ายยา)': '🎙️ Podcast + Promo (Recommended)',
+    '🔥 ป้ายยาขายของหยุดนิ้ว': '🔥 High-Converting Hook',
+    '⭐ รีวิวใช้จริงป้ายยาเพื่อน': '⭐ Honest Friend Review',
+    '⚡ สรุปจุดเด่นสเปกครบ': '⚡ Key Specs Summary',
+    '🛒 โปรเดือดของมันต้องมี': '🛒 Flash Deal Must-Have',
     'เสียงพากย์ Google AI (Voiceover):': 'Google AI Voiceover:',
+    '✨ Puck (Google AI • ชาย • สดใส มีพลัง • แนะนำ)': '✨ Puck (Male · Energetic · Recommended)',
+    '✨ Aoede (Google AI • หญิง • สดใส มีเสน่ห์)': '✨ Aoede (Female · Bright)',
+    '✨ Kore (Google AI • หญิง • นุ่มนวล ชัดเจน)': '✨ Kore (Female · Clear)',
+    '⚡ Fenrir (Google AI • ชาย • หนักแน่น ทรงพลัง)': '⚡ Fenrir (Male · Bold)',
+    '☕ Charon (Google AI • ชาย • ทุ้มลึก สุขุม)': '☕ Charon (Male · Deep)',
     'ความเร็วเสียงพากย์:': 'Voiceover Speed:',
+    '1.0x ปกติ': '1.0x Normal',
+    '1.15x กระฉับกระเฉง (แนะนำ)': '1.15x Crisp (Recommended)',
+    '1.25x เร็วสไตล์ TikTok': '1.25x Fast (TikTok Style)',
     '✨ ให้ AI คิดบท + สร้าง Header + พากย์เสียง + ทำซับไตเติ้ล': '✨ Generate AI Script + Header + Voice + Subtitles',
     'เลือก Template & ปรับแต่ง Header (ตัวใหญ่ มีสโตรก ไร้พื้นหลัง) + ซับไตเติ้ล': 'Select Template & Customize Header + Subtitles',
+    'ปรับแต่งปุ๊บ เห็นผลบนจอ Preview Video ด้านขวาแบบเรียลไทม์ทันที': 'Changes update the live video preview on the right in real time.',
     '🎨 เลือกสไตล์ Template (มี Header + เสียงพากย์ + Subtitle ในตัว):': '🎨 Template Style (Header + Voiceover + Subtitles):',
     'HEADER พาดหัวด้านบน': 'TOP VIDEO HEADER',
+    'ตัวใหญ่เด่นชัด • ใส่เส้นขอบ Stroke • ไม่มีพื้นสี่เหลี่ยมด้านหลัง': 'Bold headline with clean stroke and transparent background',
     'ข้อความ Header บนคลิป (AI คิดให้ หรือพิมพ์ปรับเองได้เลย):': 'Header Text on Video:',
     'สีตัวอักษร Header:': 'Header Text Color:',
     'สีเส้นขอบ (Stroke):': 'Stroke Color:',
@@ -36,6 +97,7 @@
     '🎬 พรีวิวไฟล์วิดีโอ .MP4 ที่เรนเดอร์เสร็จแล้ว': '🎬 Rendered .MP4 Preview',
     '⬇ ดาวน์โหลดคลิป .MP4 ลงเครื่อง': '⬇ Download .MP4',
     'หน้าจัดเก็บ API Google AI (Gemini API Key)': 'Google AI (Gemini) API Key Manager',
+    'ใช้สำหรับให้ AI คิดบทขายของ, สร้าง Header และพากย์เสียง Google AI': 'Used for AI scriptwriting, headline generation, and Google AI voiceovers.',
     'รายการ Google Gemini API Key (ใส่หลายคีย์ได้ บรรทัดละ 1 คีย์):': 'Gemini API Keys (one per line for rotation):',
     'รับ API Key ฟรีที่ Google AI Studio ↗': 'Get Free API Key at Google AI Studio ↗',
     '⚡ ทดสอบ API Key': '⚡ Test API Key',
@@ -60,32 +122,34 @@
   const origText = new WeakMap();
   const origPh = new WeakMap();
   let lang = localStorage.getItem(STORAGE_KEY) === 'th' ? 'th' : 'en';
+  let applying = false;
 
   function translateTree(root) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const tag = node.parentElement?.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE') continue;
-      if (!origText.has(node)) origText.set(node, node.nodeValue);
-      const raw = origText.get(node);
-      const trimmed = raw.trim();
-      if (!trimmed) continue;
-      if (lang === 'en' && DICT[trimmed]) {
-        node.nodeValue = raw.replace(trimmed, DICT[trimmed]);
-      } else if (lang === 'th') {
-        node.nodeValue = raw;
+    applying = true;
+    try {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const tag = node.parentElement?.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA') continue;
+        if (!origText.has(node)) origText.set(node, node.nodeValue);
+        const raw = origText.get(node);
+        const trimmed = raw.trim();
+        if (!trimmed) continue;
+        if (lang === 'en' && DICT[trimmed]) {
+          node.nodeValue = raw.replace(trimmed, DICT[trimmed]);
+        } else if (lang === 'th') {
+          node.nodeValue = raw;
+        }
       }
+      root.querySelectorAll('input[placeholder], textarea[placeholder]').forEach((el) => {
+        if (!origPh.has(el)) origPh.set(el, el.getAttribute('placeholder') || '');
+        const rawPh = origPh.get(el);
+        el.setAttribute('placeholder', lang === 'en' && PLACEHOLDER_DICT[rawPh] ? PLACEHOLDER_DICT[rawPh] : rawPh);
+      });
+    } finally {
+      applying = false;
     }
-    root.querySelectorAll('input[placeholder], textarea[placeholder]').forEach((el) => {
-      if (!origPh.has(el)) origPh.set(el, el.getAttribute('placeholder') || '');
-      const rawPh = origPh.get(el);
-      if (lang === 'en' && PLACEHOLDER_DICT[rawPh]) {
-        el.setAttribute('placeholder', PLACEHOLDER_DICT[rawPh]);
-      } else if (lang === 'th') {
-        el.setAttribute('placeholder', rawPh);
-      }
-    });
   }
 
   function applyLang(next) {
@@ -115,5 +179,8 @@
       document.getElementById('cv-lang-en').addEventListener('click', () => applyLang('en'));
     }
     applyLang(lang);
+    new MutationObserver(() => {
+      if (!applying && lang === 'en') translateTree(document.body);
+    }).observe(document.body, { childList: true, subtree: true });
   });
 })();
