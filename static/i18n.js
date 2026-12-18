@@ -1,0 +1,119 @@
+(() => {
+  const STORAGE_KEY = 'checkvdosp_ui_lang';
+
+  const DICT = {
+    'ค้นหาโหลดคลิปไร้ลายน้ำ & สตูดิโอตัดต่อทำคลิปรีวิว AI': 'Watermark-Free Video Downloader & AI Review Studio',
+    '🔍 หน้าที่ 1: ค้นหาและโหลดคลิป': '🔍 Page 1: Search & Download',
+    '🎬 หน้าที่ 2: สตูดิโอตัดต่อ AI': '🎬 Page 2: AI Video Studio',
+    '🔑 API Google AI': '🔑 Google AI API',
+    'ลิงก์สินค้า Shopee & ให้ Google AI คิดบท + พากย์เสียง + ซับไตเติ้ล': 'Shopee Product Link & Google AI Script + Voice + Subtitles',
+    '✓ ซิงค์จากหน้า 1 แล้ว': '✓ Synced from Page 1',
+    '📥 ดึงชื่อ & รายละเอียดสินค้า': '📥 Fetch Product Title & Details',
+    'ชื่อสินค้า (ส่งให้ Google AI):': 'Product Name (for Google AI):',
+    'รายละเอียดสินค้า / จุดเด่น (ส่งให้ Google AI คิดบทขายของ):': 'Product Details / Highlights (for AI Script):',
+    'ความยาวคลิปเป้าหมาย:': 'Target Clip Duration:',
+    'สไตล์บทพากย์ AI:': 'AI Narration Style:',
+    'เสียงพากย์ Google AI (Voiceover):': 'Google AI Voiceover:',
+    'ความเร็วเสียงพากย์:': 'Voiceover Speed:',
+    '✨ ให้ AI คิดบท + สร้าง Header + พากย์เสียง + ทำซับไตเติ้ล': '✨ Generate AI Script + Header + Voice + Subtitles',
+    'เลือก Template & ปรับแต่ง Header (ตัวใหญ่ มีสโตรก ไร้พื้นหลัง) + ซับไตเติ้ล': 'Select Template & Customize Header + Subtitles',
+    '🎨 เลือกสไตล์ Template (มี Header + เสียงพากย์ + Subtitle ในตัว):': '🎨 Template Style (Header + Voiceover + Subtitles):',
+    'HEADER พาดหัวด้านบน': 'TOP VIDEO HEADER',
+    'ข้อความ Header บนคลิป (AI คิดให้ หรือพิมพ์ปรับเองได้เลย):': 'Header Text on Video:',
+    'สีตัวอักษร Header:': 'Header Text Color:',
+    'สีเส้นขอบ (Stroke):': 'Stroke Color:',
+    '💬 บทพากย์ & ซับไตเติ้ล (แก้ไขคำพูดแล้วกดพากย์เสียงใหม่ได้):': '💬 Script & Subtitles (Editable):',
+    '🔄 พากย์เสียง & ซิงค์ซับไตเติ้ลตามบทที่แก้': '🔄 Re-Synthesize Voice & Sync Subtitles',
+    'แสดงแถบพื้นหลังซับไตเติ้ล': 'Show Subtitle Background Bar',
+    '▶ Preview Video (พรีวิวคลิปเรียลไทม์)': '▶ Live Video Preview',
+    '▶ เล่นพรีวิว': '▶ Play Preview',
+    '↺ เริ่มใหม่': '↺ Restart',
+    '🔊 เสียงพากย์': '🔊 Voiceover Audio',
+    'ลำดับฉากที่สุ่มตัดยำ (Random Cut Timeline):': 'Random Cut Scene Timeline:',
+    '0 ฉาก': '0 scenes',
+    '💾 เรนเดอร์และสร้างไฟล์วิดีโอ (.MP4)': '💾 Render & Export (.MP4)',
+    'กำลังเรนเดอร์วิดีโอ...': 'Rendering video...',
+    '🎬 พรีวิวไฟล์วิดีโอ .MP4 ที่เรนเดอร์เสร็จแล้ว': '🎬 Rendered .MP4 Preview',
+    '⬇ ดาวน์โหลดคลิป .MP4 ลงเครื่อง': '⬇ Download .MP4',
+    'หน้าจัดเก็บ API Google AI (Gemini API Key)': 'Google AI (Gemini) API Key Manager',
+    'รายการ Google Gemini API Key (ใส่หลายคีย์ได้ บรรทัดละ 1 คีย์):': 'Gemini API Keys (one per line for rotation):',
+    'รับ API Key ฟรีที่ Google AI Studio ↗': 'Get Free API Key at Google AI Studio ↗',
+    '⚡ ทดสอบ API Key': '⚡ Test API Key',
+    '💾 บันทึก API Key': '💾 Save API Key',
+    'เปิดลิงก์ต้นฉบับ ↗': 'Open Source Link ↗',
+    '🎬 ส่งไปทำคลิป (หน้า 2)': '🎬 Send to Studio (Page 2)',
+    '⬇ โหลดวิดีโอ (.MP4 ไร้ลายน้ำ)': '⬇ Download Video (.MP4)',
+    '🎵 โหลดเฉพาะเสียง (.MP3)': '🎵 Download Audio (.MP3)',
+  };
+
+  const PLACEHOLDER_DICT = {
+    'พิมพ์คำค้นหา 1 หรือหลายคำก็ได้ (เช่น สายชาร์จ ขาตั้งกล้อง, แมว, air fryer)...': 'Enter one or more keywords (e.g., phone tripod, cat, air fryer)...',
+    'วางลิงก์ Shopee เช่น https://shopee.co.th/... หรือ https://s.shopee.co.th/...': 'Paste Shopee URL e.g. https://shopee.co.th/... or https://s.shopee.co.th/...',
+    'วางลิงก์สินค้า Shopee (https://s.shopee.co.th/... หรือ https://shopee.co.th/product/...)': 'Paste Shopee product URL...',
+    'เช่น DJI Osmo Mobile 8P ไม้กันสั่นมือถืออัจฉริยะ มีไฟเสริมและรีโมท...': 'e.g. DJI Osmo Mobile Gimbal Stabilizer...',
+    'วางรายละเอียดสินค้า สเปก หรือจุดเด่นที่ต้องการให้ AI นำไปเขียนบทพากย์ป้ายยา...': 'Paste product specs or key selling points for AI narration...',
+    'พิมพ์พาดหัวตัวใหญ่เด่นๆ บนคลิป...': 'Enter bold headline text for the clip...',
+    'บทพากย์ที่ AI เขียนให้จะแสดงที่นี่ สามารถพิมพ์แก้ไขเองได้ตามต้องการ...': 'AI-generated script appears here (editable)...',
+    'AIzaSy... (วางได้หลายคีย์ บรรทัดละ 1 คีย์ ระบบจะสลับคีย์อัตโนมัติ)': 'AIzaSy... (paste one key per line for auto-rotation)',
+  };
+
+  const origText = new WeakMap();
+  const origPh = new WeakMap();
+  let lang = localStorage.getItem(STORAGE_KEY) === 'th' ? 'th' : 'en';
+
+  function translateTree(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const tag = node.parentElement?.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+      if (!origText.has(node)) origText.set(node, node.nodeValue);
+      const raw = origText.get(node);
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      if (lang === 'en' && DICT[trimmed]) {
+        node.nodeValue = raw.replace(trimmed, DICT[trimmed]);
+      } else if (lang === 'th') {
+        node.nodeValue = raw;
+      }
+    }
+    root.querySelectorAll('input[placeholder], textarea[placeholder]').forEach((el) => {
+      if (!origPh.has(el)) origPh.set(el, el.getAttribute('placeholder') || '');
+      const rawPh = origPh.get(el);
+      if (lang === 'en' && PLACEHOLDER_DICT[rawPh]) {
+        el.setAttribute('placeholder', PLACEHOLDER_DICT[rawPh]);
+      } else if (lang === 'th') {
+        el.setAttribute('placeholder', rawPh);
+      }
+    });
+  }
+
+  function applyLang(next) {
+    lang = next === 'th' ? 'th' : 'en';
+    localStorage.setItem(STORAGE_KEY, lang);
+    document.documentElement.lang = lang;
+    translateTree(document.body);
+    const th = document.getElementById('cv-lang-th');
+    const en = document.getElementById('cv-lang-en');
+    if (th && en) {
+      th.className = lang === 'th' ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500 text-white' : 'px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white';
+      en.className = lang === 'en' ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500 text-white' : 'px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white';
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const navWrap = document.getElementById('navPage1Btn')?.parentElement?.parentElement;
+    if (navWrap && !document.getElementById('cv-lang-toggle')) {
+      const toggle = document.createElement('div');
+      toggle.id = 'cv-lang-toggle';
+      toggle.className = 'inline-flex p-1 rounded-xl bg-slate-900 border border-slate-800 gap-1';
+      toggle.innerHTML =
+        '<button type="button" id="cv-lang-th">TH</button>' +
+        '<button type="button" id="cv-lang-en">ENG</button>';
+      navWrap.appendChild(toggle);
+      document.getElementById('cv-lang-th').addEventListener('click', () => applyLang('th'));
+      document.getElementById('cv-lang-en').addEventListener('click', () => applyLang('en'));
+    }
+    applyLang(lang);
+  });
+})();
