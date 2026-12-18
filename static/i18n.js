@@ -106,6 +106,21 @@
     '🎬 ส่งไปทำคลิป (หน้า 2)': '🎬 Send to Studio (Page 2)',
     '⬇ โหลดวิดีโอ (.MP4 ไร้ลายน้ำ)': '⬇ Download Video (.MP4)',
     '🎵 โหลดเฉพาะเสียง (.MP3)': '🎵 Download Audio (.MP3)',
+    '🎬 หน้าที่ 2: ทำคลิป AI': '🎬 Page 2: AI Video Studio',
+    '0 คลิป': '0 clips',
+    '🔑 ตั้งค่า API Google AI': '🔑 Google AI API Settings',
+    'โหมดที่ 1': 'Mode 1',
+    'ค้นหาวิดีโอจากคำค้นหา (Douyin & Bilibili)': 'Search Videos by Keyword (Douyin & Bilibili)',
+    'และ': 'and',
+    '"🎬 ส่งไปทำคลิป"': '"🎬 Send to Studio"',
+    'กดปุ่ม "🎬 ส่งไปทำคลิป" บนการ์ดวิดีโอ': 'Click "🎬 Send to Studio" on a video card',
+    'รายการคลิปที่จะนำมาตัดยำรวมกัน (': 'Clips queued for remixing (',
+    'คลิป):': 'clips):',
+    'ขนาด Header (': 'Header Size (',
+    'ความหนาขอบ Stroke (': 'Stroke Width (',
+    'ขนาดซับไตเติ้ล (': 'Subtitle Size (',
+    'ความหนาขอบซับ (': 'Subtitle Stroke (',
+    'ผู้โพสต์:': 'Creator:',
   };
 
   const PLACEHOLDER_DICT = {
